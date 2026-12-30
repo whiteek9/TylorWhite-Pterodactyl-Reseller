@@ -447,6 +447,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     if (data === 'premcreate') {
       if (!isPremium(u.id)) return send(chatId, '⭐ Premium only. Ask an owner to add you.')
       const orderId = `ord${++db.data.counters.order}`
+      if (!isAdmin(u.id) && Object.values(db.data.servers).some((x) => String(x.telegramId) === String(u.id) && x.planId === 'lifetime')) return send(chatId, '⭐ Premium includes <b>1 free server</b> — you already have one. Buy another plan or ask an admin.')
       db.data.orders[orderId] = { id: orderId, telegramId: u.id, planId: 'lifetime', amountUsd: 0, status: 'premium', createdAt: new Date().toISOString() }
       db.save(); pending.set(u.id, { action: 'serverName', orderId, premium: true })
       return send(chatId, '⭐ <b>Premium server</b> — free lifetime\n\n🖥 What should your <b>server name</b> be? Send a name, or <code>auto</code>:')

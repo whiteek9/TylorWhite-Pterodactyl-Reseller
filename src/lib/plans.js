@@ -5,8 +5,8 @@ const PLANS = {
 }
 function planResources(planId, cfg = {}) {
   const p = cfg.plans?.[planId] || {}
-  if (planId === 'lifetime') return { memory: Number(p.memory || 4096), disk: Number(p.disk || 10240), cpu: Number(p.cpu || 200) }
-  return { memory: Number(p.memory || 2048), disk: Number(p.disk || 5120), cpu: Number(p.cpu || 100) }
+  if (planId === 'lifetime') return { memory: Number(p.memory || 1024), disk: Number(p.disk || 5120), cpu: Number(p.cpu || 100) }
+  return { memory: Number(p.memory || 512), disk: Number(p.disk || 2048), cpu: Number(p.cpu || 50) }
 }
 function expiryFor(planId, from = Date.now()) {
   const plan = PLANS[planId]
