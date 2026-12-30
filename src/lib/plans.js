@@ -6,6 +6,8 @@ const PLANS = {
 }
 const CLAIM_OFFER_END = '2027-01-30T23:59:59+03:00' // one month from 2026-12-30, Africa/Nairobi
 const CLAIM_MAX = 5
+const CLAIM_LIMITS = { memory: 512, disk: 2048, cpu: 50 } // per claimed server
+const CLAIM_POOL_MEMORY_MB = 2048 // total RAM across all active claimed servers
 function daysRemaining(expiresAt, now = Date.now()) {
   if (!expiresAt) return null
   return Math.max(0, Math.ceil((new Date(expiresAt).getTime() - now) / 86400000))
@@ -28,4 +30,4 @@ function expiringSoon(server, now = Date.now(), withinDays = 3) {
   const left = new Date(server.expiresAt).getTime() - now
   return left > 0 && left <= withinDays * 86400000
 }
-module.exports = { PLANS, planResources, expiryFor, isExpired, expiringSoon, CLAIM_OFFER_END, CLAIM_MAX, daysRemaining }
+module.exports = { PLANS, planResources, expiryFor, isExpired, expiringSoon, CLAIM_OFFER_END, CLAIM_MAX, CLAIM_LIMITS, CLAIM_POOL_MEMORY_MB, daysRemaining }

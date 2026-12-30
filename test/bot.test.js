@@ -165,7 +165,7 @@ test('music parsing helpers and chatbot fallback', async () => {
   assert.equal(r.provider, 'fallback')
 })
 
-test('claim free server: any size, max 5, days remaining, expiry', async () => {
+test('claim free server: caps, max 5, days remaining, expiry', async () => {
   const { CLAIM_OFFER_END, CLAIM_MAX, daysRemaining } = require('../src/lib/plans')
   assert.equal(CLAIM_MAX, 5)
   assert.ok(daysRemaining(CLAIM_OFFER_END, new Date('2026-12-30T12:00:00+03:00').getTime()) >= 31)
@@ -177,13 +177,19 @@ test('claim free server: any size, max 5, days remaining, expiry', async () => {
   assert.match(sent.at(-1).params.text, /days remaining/)
   await bot.handleMessage(msg(60, 'Free Box'))
   await bot.handleMessage(msg(60, 'claimpass123'))
-  assert.match(sent.at(-1).params.text, /any size/)
+  assert.match(sent.at(-1).params.text, /512MB RAM \/ 2048MB disk \/ 50% CPU/)
+  assert.match(sent.at(-1).params.text, /Free pool left/)
   await bot.handleMessage(msg(60, 'big please'))
   assert.match(sent.at(-1).params.text, /3 whole numbers/)
   await bot.handleMessage(msg(60, '0 0 0'))
+  assert.match(sent.at(-1).params.text, /no unlimited/)
+  await bot.handleMessage(msg(60, '2048 10240 200'))
+  assert.match(sent.at(-1).params.text, /Too big for a free claim/)
+  assert.equal(Object.keys(db.data.servers).length, 0)
+  await bot.handleMessage(msg(60, '512 2048 50'))
   const srv = Object.values(db.data.servers)[0]
   assert.equal(srv.planId, 'claim')
-  assert.deepEqual(srv.resources, { memory: 0, disk: 0, cpu: 0 })
+  assert.deepEqual(srv.resources, { memory: 512, disk: 2048, cpu: 50 })
   assert.equal(srv.expiresAt, new Date(CLAIM_OFFER_END).toISOString())
   assert.ok(sent.some((x) => /Free claim 1\/5/.test(x.params?.text || '') && /days remaining/.test(x.params.text)))
   await bot.handleMessage(msg(60, '/myservers'))
@@ -232,4 +238,88 @@ test('panel listUsers paginates application API', async () => {
   const users = await panel.listUsers()
   assert.equal(users.length, 2)
   assert.match(calls[0], /\/users\?per_page=100&page=1&include=servers/)
+})
+
+test('claim pool: 2048MB total across users, pauses when full, partial pool limits RAM', async () => {
+  const { CLAIM_LIMITS, CLAIM_POOL_MEMORY_MB } = require('../src/lib/plans')
+  assert.deepEqual(CLAIM_LIMITS, { memory: 512, disk: 2048, cpu: 50 })
+  assert.equal(CLAIM_POOL_MEMORY_MB, 2048)
+  const { bot, db, sent } = harness()
+  await bot.init()
+  const seedClaim = (id, memory, status = 'active') => { db.data.servers['seed' + id] = { id: 'seed' + id, telegramId: String(900 + id), planId: 'claim', status, resources: { memory, disk: 2048, cpu: 50 } } }
+  seedClaim(1, 512); seedClaim(2, 512); seedClaim(3, 512); seedClaim(4, 256)
+  seedClaim(5, 512, 'suspended') // suspended does not count
+  // 256MB left in pool
+  await bot.handleCallback({ id: 'c', from: { id: 61, first_name: 'Pool' }, message: { chat: { id: 61 } }, data: 'lang:en' })
+  await bot.handleCallback({ id: 'c', from: { id: 61, first_name: 'Pool' }, message: { chat: { id: 61 } }, data: 'claim' })
+  assert.match(sent.at(-1).params.text, /Free pool left: 256MB/)
+  await bot.handleMessage(msg(61, 'Pool Box'))
+  await bot.handleMessage(msg(61, 'poolpass123'))
+  await bot.handleMessage(msg(61, '512 2048 50'))
+  assert.match(sent.at(-1).params.text, /Only <b>256MB RAM<\/b> left in the free pool/)
+  await bot.handleMessage(msg(61, '256 2048 50'))
+  assert.equal(Object.values(db.data.servers).filter((x) => x.telegramId === '61').length, 1)
+  // pool now full -> next user paused at start
+  await bot.handleCallback({ id: 'c', from: { id: 62, first_name: 'Late' }, message: { chat: { id: 62 } }, data: 'lang:en' })
+  await bot.handleMessage(msg(62, '/claim'))
+  assert.match(sent.at(-1).params.text, /Free claim paused/)
+  assert.match(sent.at(-1).params.text, /pool .* is full/)
+})
+
+test('complaints: category flow, save, notify admins/owner with Resolve, confirm, list, resolve notifies user', async () => {
+  const { bot, db, sent } = harness()
+  await bot.init()
+  db.data.admins.push('3')
+  const cb = (id, data) => bot.handleCallback({ id: 'c', from: { id, first_name: 'User' + id, username: 'user' + id }, message: { chat: { id } }, data })
+  await cb(70, 'lang:en')
+  // main menu has complaint button
+  assert.match(JSON.stringify(sent.at(-1).params.reply_markup), /Complaints \/ Report a Problem/)
+  await bot.handleMessage(msg(70, '/complaint'))
+  assert.match(sent.at(-1).params.text, /Choose a category/)
+  const cats = JSON.stringify(sent.at(-1).params.reply_markup)
+  for (const label of ["Can't create server", 'Panel login', 'Payment', 'Server offline', 'Other']) assert.ok(cats.includes(label), label)
+  await cb(70, 'complaint:cat:create')
+  assert.match(sent.at(-1).params.text, /Describe the problem/)
+  await bot.handleMessage(msg(70, 'hi'))
+  assert.match(sent.at(-1).params.text, /more detail/)
+  await bot.handleMessage(msg(70, 'Claim button says create failed <b>oops</b>'))
+  const c = Object.values(db.data.complaints)[0]
+  assert.equal(c.id, 'cmp1')
+  assert.equal(c.telegramId, '70')
+  assert.equal(c.category, 'create')
+  assert.equal(c.categoryLabel, "Can't create server")
+  assert.equal(c.status, 'open')
+  assert.ok(c.createdAt)
+  assert.match(sent.at(-1).params.text, /Complaint received/)
+  assert.match(sent.at(-1).params.text, /cmp1/)
+  // owner (1) and admin (3) notified with details + Resolve button, HTML escaped
+  for (const adminId of [1, 3]) {
+    const note = sent.find((x) => String(x.params?.chat_id) === String(adminId) && /New complaint cmp1/.test(x.params?.text || ''))
+    assert.ok(note, 'admin ' + adminId + ' notified')
+    assert.match(note.params.text, /Can.t create server/)
+    assert.match(note.params.text, /&lt;b&gt;oops/)
+    assert.match(JSON.stringify(note.params.reply_markup), /resolvecomplaint:cmp1/)
+  }
+  // non-admin cannot list/resolve
+  await bot.handleMessage(msg(70, '/complaints'))
+  assert.match(sent.at(-1).params.text, /Admins only/)
+  await cb(70, 'resolvecomplaint:cmp1')
+  assert.equal(db.data.complaints.cmp1.status, 'open')
+  // admin list (button + command), many complaints chunk
+  for (let i = 0; i < 60; i++) db.data.complaints['cmpX' + i] = { id: 'cmpX' + i, telegramId: '88', firstName: 'Bulk', username: 'bulk', category: 'other', categoryLabel: 'Other', text: 'problem ' + 'x'.repeat(120), status: 'open', createdAt: new Date().toISOString() }
+  let before = sent.length
+  await cb(1, 'admin:complaints')
+  let msgs = sent.slice(before).filter((x) => x.method === 'sendMessage')
+  assert.ok(msgs.length > 1, 'complaints chunked')
+  assert.ok(msgs.every((x) => x.params.text.length < 3500))
+  assert.match(msgs[0].params.text, /Open complaints \(61\)/)
+  await bot.handleMessage(msg(3, '/complaints'))
+  assert.ok(sent.at(-1).params.text.length < 3500)
+  // resolve via button notifies user; idempotent
+  await cb(3, 'resolvecomplaint:cmp1')
+  assert.equal(db.data.complaints.cmp1.status, 'resolved')
+  assert.equal(db.data.complaints.cmp1.resolvedBy, '3')
+  assert.ok(sent.some((x) => x.params?.chat_id === '70' && /complaint cmp1 has been resolved/.test(x.params?.text || '')))
+  await bot.handleMessage(msg(1, '/resolve cmp1'))
+  assert.match(sent.at(-1).params.text, /already resolved/)
 })

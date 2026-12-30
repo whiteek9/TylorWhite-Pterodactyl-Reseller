@@ -8,7 +8,8 @@ Telegram bot that sells and automatically provisions Pterodactyl panel servers.
 - Buy flow: plan → payment instructions → buyer sends proof → admins Approve/Reject → panel user + server created automatically, login delivered privately
 - Admin issue-at-will, add/delete admins (owner only), ban/unban with reason, broadcast, pending orders
 - Monthly expiry: warn 3 days before, suspend on expiry, renew restores; lifetime never expires
-- 🎁 Claim Free Server: up to 5 free servers per user, any size (RAM/disk/CPU, 0=unlimited), offer ends 30 Jan 2027, days remaining shown
+- 🎁 Claim Free Server: up to 5 free servers per user, max 512MB RAM / 2GB disk / 50% CPU each, 2GB RAM total free pool across all users (Claim pauses when pool is full), offer ends 30 Jan 2027, days remaining shown
+- 🆘 Complaints / Report a Problem (`/complaint`): category (can't create server, panel login, payment, server offline, other) → describe → saved with complaint ID, admins/owner notified with Resolve button; admin 🆘 Complaints / `/complaints` lists open, resolving notifies the user
 - My Servers, Get ID (with profile photo), Add to Group / Add to Channel buttons
 - Music: send a song name, bot sends audio + video (provider chain with preview fallback)
 - Chatbot: OpenAI-compatible key if set, else free provider, else friendly fallback
@@ -30,8 +31,8 @@ npm start   # Node 18+, no dependencies to install
 ```
 
 ## Commands
-Users: `/start` `/claim` `/buy` `/myservers` `/music <song>` `/id` `/language` `/chatbot`
-Admins: `/admin` `/issue <id> monthly|lifetime [ram disk cpu]` `/ban <id> [reason]` `/unban <id>`
+Users: `/start` `/claim` `/complaint` `/buy` `/myservers` `/music <song>` `/id` `/language` `/chatbot`
+Admins: `/admin` `/complaints` `/resolve cmp1` `/issue <id> monthly|lifetime [ram disk cpu]` `/ban <id> [reason]` `/unban <id>`
 Owner: `/addadmin <id>` `/deladmin <id>` `/setup`
 
 ## Notes
