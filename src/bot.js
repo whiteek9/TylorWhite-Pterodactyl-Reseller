@@ -21,8 +21,10 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   const rate = new Map()
   let me = null
 
-  const isOwner = (id) => String(id) === String(cfg.ownerId)
+  db.data.premiums ||= []; db.data.owners ||= []
+  const isOwner = (id) => String(id) === String(cfg.ownerId) || db.data.owners.includes(String(id))
   const isAdmin = (id) => isOwner(id) || db.data.admins.includes(String(id)) || (cfg.adminIds || []).includes(String(id))
+  const isPremium = (id) => isAdmin(id) || db.data.premiums.includes(String(id))
   const isBanned = (id) => Boolean(db.data.bans[String(id)])
   function user(from) {
     const id = String(from.id)
@@ -53,6 +55,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [{ text: t(l, 'addGroup'), url: `https://t.me/${me?.username || ''}?startgroup=true` }, { text: t(l, 'addChannel'), url: `https://t.me/${me?.username || ''}?startchannel=true` }],
       [btn(t(l, 'help'), 'help')]
     ]
+    if (isPremium(u.id)) rows.push([btn('⭐ Create Server (Premium)', 'premcreate')])
     if (isAdmin(u.id)) rows.push([btn(t(l, 'admin'), 'admin')])
     return kb(rows)
   }
@@ -176,6 +179,11 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       order.customPassword = pw
     }
     db.save(); pending.delete(u.id)
+    if (order.status === 'premium') {
+      await send(chatId, '⭐ Creating your premium server…')
+      try { await provision({ telegramId: u.id, planId: 'lifetime', orderId: order.id }); return }
+      catch (e) { return send(chatId, `❌ Create failed: ${esc(e.message)}`) }
+    }
     return send(chatId, `✅ Server: <b>${esc(order.serverName || 'auto')}</b> · Password: ${order.customPassword ? 'your choice' : 'auto-generated'}\n\nChoose payment method:`, kb([
       [btn('📱 M-Pesa', `pay:${order.id}:mpesa`), btn('💳 PayPal', `pay:${order.id}:paypal`)]
     ]))
@@ -266,6 +274,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn('👑 Admins', 'admin:admins'), btn('🚫 Banned', 'admin:banned')],
       [btn('⚙️ Setup Panel/Payment', 'admin:setup'), btn('📣 Broadcast', 'admin:broadcast')],
       [btn('🗑️ Delete Server', 'admin:deleteserver')],
+      [btn('⭐ Add Premium', 'admin:addprem'), btn('👑 Add Owner', 'admin:addowner')],
       [btn(t(langOf(u), 'back'), 'menu')]
     ])
   }
@@ -285,6 +294,11 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     return send(chatId, `✅ Deleted server <b>${esc(srv.name)}</b> of user <code>${esc(srv.telegramId)}</code>.`)
   }
   async function handleAdminAction(chatId, u, action) {
+    if (action === 'addprem' || action === 'addowner') {
+      if (!isOwner(u.id)) return send(chatId, 'Only an owner can add premium/owners.')
+      pending.set(u.id, { action })
+      return send(chatId, action === 'addprem' ? '⭐ Send the <b>user Telegram ID</b> to make Premium (can create servers free, cannot sell):' : '👑 Send the <b>user Telegram ID</b> to make Owner (can create + sell + admin):')
+    }
     if (action === 'deleteserver') { pending.set(u.id, { action: 'deleteUser' }); return send(chatId, '🗑️ Send the <b>user Telegram ID</b> whose server you want to delete:') }
     if (action === 'issue') { pending.set(u.id, { action: 'issue' }); return send(chatId, '🎁 Send: <code>telegram_id plan</code> e.g. <code>123456789 monthly</code> or <code>123456789 lifetime 4096 10240 200</code> (RAM disk CPU optional).') }
     if (action === 'orders') {
@@ -348,6 +362,13 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     }
     if (!u.lang && !isAdmin(u.id)) return askLanguage(chatId, u)
     if (data === 'menu') return sendMenu(chatId, u)
+    if (data === 'premcreate') {
+      if (!isPremium(u.id)) return send(chatId, '⭐ Premium only. Ask an owner to add you.')
+      const orderId = `ord${++db.data.counters.order}`
+      db.data.orders[orderId] = { id: orderId, telegramId: u.id, planId: 'lifetime', amountUsd: 0, status: 'premium', createdAt: new Date().toISOString() }
+      db.save(); pending.set(u.id, { action: 'serverName', orderId, premium: true })
+      return send(chatId, '⭐ <b>Premium server</b> — free lifetime\n\n🖥 What should your <b>server name</b> be? Send a name, or <code>auto</code>:')
+    }
     if (data === 'buy') return startBuy(chatId, u)
     if (data.startsWith('pay:')) { const [, oid, method] = data.split(':'); return choosePayment(chatId, u, oid, method) }
     if (data.startsWith('plan:')) return choosePlan(chatId, u, data.slice(5))
@@ -411,14 +432,17 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     const cmd = (cmdRaw || '').toLowerCase().replace(/@\w+$/, '')
 
     // Admin commands first (work even before language choice for owner setup)
-    if (cmd === '/addadmin' || cmd === '/deladmin') {
+    if (['/addadmin','/deladmin','/addprem','/delprem','/addowner','/delowner'].includes(cmd)) {
       if (!isOwner(u.id)) return send(chatId, 'Only the owner can manage admins.')
       const target = args[0]
       if (!/^\d+$/.test(target || '')) return send(chatId, `Usage: ${cmd} telegram_id`)
-      if (cmd === '/addadmin') { if (!db.data.admins.includes(target)) db.data.admins.push(target) }
-      else db.data.admins = db.data.admins.filter((x) => x !== target)
+      const lists = { '/addadmin': db.data.admins, '/addprem': db.data.premiums, '/addowner': db.data.owners }
+      if (lists[cmd]) { if (!lists[cmd].includes(target)) lists[cmd].push(target) }
+      else if (cmd === '/deladmin') db.data.admins = db.data.admins.filter((x) => x !== target)
+      else if (cmd === '/delprem') db.data.premiums = db.data.premiums.filter((x) => x !== target)
+      else if (cmd === '/delowner') db.data.owners = db.data.owners.filter((x) => x !== target)
       db.save()
-      return send(chatId, cmd === '/addadmin' ? `👑 Admin added: ${target}` : `👑 Admin removed: ${target}`)
+      return send(chatId, `✅ ${cmd} ${target} done.`)
     }
     if (cmd === '/ban' || cmd === '/unban') {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
@@ -462,6 +486,15 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       if (state.action === 'panelPassword') return submitPanelPassword(chatId, u, text)
       if (state.action === 'mpesaNumber') return submitMpesaNumber(chatId, u, text)
       if (state.action === 'music') { pending.delete(u.id); return handleMusic(chatId, u, text) }
+      if ((state.action === 'addprem' || state.action === 'addowner') && isOwner(u.id)) {
+        pending.delete(u.id); const tid = text.trim()
+        if (!/^\d+$/.test(tid)) return send(chatId, 'Send a numeric Telegram ID.')
+        const list = state.action === 'addprem' ? db.data.premiums : db.data.owners
+        if (!list.includes(tid)) list.push(tid)
+        db.save()
+        await send(tid, state.action === 'addprem' ? '⭐ You are now <b>Premium</b>! Use ⭐ Create Server in the menu to create servers free.' : '👑 You are now an <b>Owner</b>! You can create, sell and admin.').catch(() => {})
+        return send(chatId, state.action === 'addprem' ? `⭐ Premium added: <code>${tid}</code>` : `👑 Owner added: <code>${tid}</code>`)
+      }
       if (state.action === 'deleteUser' && isAdmin(u.id)) { pending.delete(u.id); const tid = text.trim(); if (!/^\d+$/.test(tid)) return send(chatId, 'Send a numeric Telegram ID.'); return promptDeleteByUser(chatId, u, tid) }
       if (state.action === 'issue' && isAdmin(u.id)) {
         pending.delete(u.id)

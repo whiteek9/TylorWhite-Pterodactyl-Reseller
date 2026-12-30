@@ -2,7 +2,7 @@
 const fs = require('fs')
 const path = require('path')
 
-const DEFAULTS = { users: {}, admins: [], bans: {}, orders: {}, servers: {}, settings: {}, counters: { order: 0, server: 0 } }
+const DEFAULTS = { users: {}, admins: [], premiums: [], owners: [], bans: {}, orders: {}, servers: {}, settings: {}, counters: { order: 0, server: 0 } }
 
 function createDb(file) {
   let data = structuredClone(DEFAULTS)
