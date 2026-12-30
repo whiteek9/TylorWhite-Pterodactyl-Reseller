@@ -34,8 +34,8 @@ function envConfig() {
     startup: String(process.env.PTERO_STARTUP || '').trim(),
     paymentInfo: String(process.env.PAYMENT_INFO || '').trim(),
     plans: {
-      monthly: { memory: Number(process.env.MONTHLY_RAM || 2048), disk: Number(process.env.MONTHLY_DISK || 5120), cpu: Number(process.env.MONTHLY_CPU || 100) },
-      lifetime: { memory: Number(process.env.LIFETIME_RAM || 4096), disk: Number(process.env.LIFETIME_DISK || 10240), cpu: Number(process.env.LIFETIME_CPU || 200) }
+      monthly: { memory: Number(process.env.MONTHLY_RAM || 512), disk: Number(process.env.MONTHLY_DISK || 2048), cpu: Number(process.env.MONTHLY_CPU || 50) },
+      lifetime: { memory: Number(process.env.LIFETIME_RAM || 1024), disk: Number(process.env.LIFETIME_DISK || 5120), cpu: Number(process.env.LIFETIME_CPU || 100) }
     }
   }
 }
@@ -54,23 +54,45 @@ function mask(value) {
   const s = String(value || '')
   return s.length <= 8 ? '••••' : `${s.slice(0, 4)}••••${s.slice(-4)}`
 }
-async function prompt(question) {
-  if (!process.stdin.isTTY) return ''
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-  const answer = await new Promise((resolve) => rl.question(question, resolve))
-  rl.close()
-  return String(answer || '').trim()
+// Pterodactyl console stdin is a pipe, not a TTY — always prompt when missing.
+// Single shared readline with a line queue so pasted answers are not lost.
+let rl = null
+const lineQueue = []
+const lineWaiters = []
+function ensureReadline() {
+  if (rl) return rl
+  rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false })
+  rl.on('line', (line) => {
+    const waiter = lineWaiters.shift()
+    if (waiter) waiter(String(line || '').trim())
+    else lineQueue.push(String(line || '').trim())
+  })
+  return rl
 }
+async function prompt(question) {
+  ensureReadline()
+  process.stdout.write(question)
+  if (lineQueue.length) return lineQueue.shift()
+  return new Promise((resolve) => lineWaiters.push(resolve))
+}
+function closePrompt() { if (rl) { rl.close(); rl = null } }
 // First run: ask for token, then admin ID, then panel details. Saved privately.
 async function ensureConfig({ ask = prompt } = {}) {
   const fileCfg = readFileConfig()
   let cfg = mergeConfig(fileCfg, envConfig())
   const missing = []
-  if (!cfg.telegramToken) {
+  if (!cfg.telegramToken || !cfg.ownerId) {
     console.log('\n👑 TylorWhite Pterodactyl reseller — first-time setup')
-    cfg.telegramToken = await ask('Enter your Telegram bot token (from @BotFather): ')
+    console.log('Type each answer in this console and press Enter.\n')
   }
-  if (!cfg.ownerId) cfg.ownerId = await ask('Enter the OWNER Telegram ID (your own ID; use @userinfobot or the bot Get ID button if unsure): ')
+  while (!/^\d+:[\w-]{20,}$/.test(cfg.telegramToken || '')) {
+    cfg.telegramToken = await ask('1️⃣ Enter your Telegram bot TOKEN (from @BotFather): ')
+    if (!/^\d+:[\w-]{20,}$/.test(cfg.telegramToken || '')) console.log('⚠️ That does not look like a bot token (format 123456789:ABC...). Try again.')
+  }
+  while (!/^\d+$/.test(cfg.ownerId || '')) {
+    cfg.ownerId = await ask('2️⃣ Enter the OWNER Telegram ID (your own ID; use @userinfobot if unsure): ')
+    if (!/^\d+$/.test(cfg.ownerId || '')) console.log('⚠️ Owner ID must be numbers only. Try again.')
+  }
   if (!cfg.panelUrl) cfg.panelUrl = (await ask('Pterodactyl panel URL (blank = https://panel.sparta28-panel.boxd.sh): ')).replace(/\/+$/, '')
   if (cfg.panelUrl && !cfg.panelApiKey) cfg.panelApiKey = await ask('Pterodactyl Application API key (Admin > Application API): ')
   if (cfg.panelUrl && !cfg.eggId) cfg.eggId = Number(await ask('Egg ID to deploy (blank = 15, Sparta28 Node.js egg): ')) || 15
@@ -82,6 +104,7 @@ async function ensureConfig({ ask = prompt } = {}) {
   if (!/^\d+$/.test(cfg.ownerId || '')) missing.push('owner Telegram ID')
   if (missing.length) throw new Error(`Setup incomplete: missing ${missing.join(' and ')}. Set env vars or run in an interactive console to be prompted.`)
   // Persist only what we collected (env stays authoritative on later runs).
+  closePrompt()
   saveFileConfig({ ...fileCfg, ...cfg })
   console.log(`[setup] token ${mask(cfg.telegramToken)} · owner ${cfg.ownerId} · panel ${cfg.panelUrl || 'not set yet (/setup)'}`)
   return cfg
