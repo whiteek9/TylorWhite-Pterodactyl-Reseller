@@ -68,14 +68,15 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   async function sendMenu(chatId, u) {
     const l = langOf(u)
     const caption = `👑 <b>${BOT_NAME}</b>\n${t(l, 'welcome')}, ${esc(u.firstName || 'friend')}!\n\n${t(l, 'menuText')}\n\n💰 Monthly <b>$1.50/month</b> · Lifetime <b>$10</b>\n<i>Owner: Tylor White</i>`
-    const image = MENU_IMAGES[(u.menuIndex || 0) % MENU_IMAGES.length]
+    const start = (u.menuIndex || 0) % MENU_IMAGES.length
     u.menuIndex = (u.menuIndex || 0) + 1
     db.saveSoon()
-    try {
-      return await tg.call('sendPhoto', { chat_id: chatId, photo: image, caption, parse_mode: 'HTML', ...mainKeyboard(u) })
-    } catch {
-      return send(chatId, caption, mainKeyboard(u))
+    for (let i = 0; i < MENU_IMAGES.length; i++) {
+      const image = MENU_IMAGES[(start + i) % MENU_IMAGES.length]
+      try { return await tg.call('sendPhoto', { chat_id: chatId, photo: image, caption, parse_mode: 'HTML', ...mainKeyboard(u) }) }
+      catch (e) { console.error('[menu-image] failed', image, e.message) }
     }
+    return send(chatId, caption, mainKeyboard(u))
   }
   function languageKeyboard() {
     const rows = []
