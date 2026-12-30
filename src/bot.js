@@ -306,6 +306,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn('🗑️ Delete Server', 'admin:deleteserver')],
       [btn('⭐ Add Premium', 'admin:addprem'), btn('👑 Add Owner', 'admin:addowner')],
       [btn('🖥 Bot Servers', 'admin:botservers'), btn('🌐 All Servers', 'admin:allservers')],
+        [btn('👥 All Users', 'admin:allusers')],
       [btn(t(langOf(u), 'back'), 'menu')]
     ])
   }
