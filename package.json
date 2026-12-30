@@ -1,0 +1,1 @@
+{"description":"TylorWhite Pterodactyl reseller — Telegram bot that sells and provisions Pterodactyl panel servers. Owner: Tylor White.","engines":{"node":">=18"},"license":"UNLICENSED","main":"src/index.js","name":"tylorwhite-pterodactyl-reseller","private":true,"scripts":{"start":"node src/index.js","test":"node --test test/*.test.js"},"version":"1.0.0"}

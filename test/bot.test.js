@@ -1,0 +1,149 @@
+'use strict'
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const { PLANS, expiryFor, isExpired, expiringSoon } = require('../src/lib/plans')
+const { LANGUAGES, t, isLanguage } = require('../src/lib/i18n')
+const { createDb } = require('../src/lib/db')
+const { createBot } = require('../src/bot')
+const { bestMediaLink, sniffAudio } = require('../src/lib/music')
+const { askChatbot, fallbackAnswer } = require('../src/lib/chatbot')
+const { parseIds, mergeConfig, mask } = require('../src/lib/config')
+
+function harness() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-reseller-'))
+  const db = createDb(path.join(dir, 'db.json'))
+  const cfg = { ownerId: '1', adminIds: ['1'], panelUrl: 'https://panel.example.com', panelApiKey: 'k', paymentInfo: 'M-Pesa 0700', plans: {} }
+  const sent = []
+  let serverSeq = 0
+  const tg = {
+    call: async (method, params) => {
+      sent.push({ method, params })
+      if (method === 'getMe') return { id: 99, username: 'TylorWhiteResellerBot' }
+      if (method === 'getUserProfilePhotos') return { photos: [[{ file_id: 'small' }, { file_id: 'big' }]] }
+      return {}
+    },
+    callForm: async (method, fields) => { sent.push({ method, params: fields }); return {} }
+  }
+  const panel = {
+    configured: () => true,
+    validate: async () => ({ ok: true }),
+    ensureUser: async ({ telegramId }) => ({ user: { id: 7, username: `tg${telegramId}`, email: `tg${telegramId}@tylorwhite.local` }, password: 'secret-pass', created: true }),
+    createServer: async ({ name }) => ({ id: ++serverSeq, identifier: `abc${serverSeq}`, name }),
+    suspend: async () => {}, unsuspend: async () => {}
+  }
+  const bot = createBot({ tg, db, cfg, panel, music: { getSong: async () => ({ track: { title: 'Song', artist: 'Artist', url: 'https://youtu.be/x' }, audio: { buffer: Buffer.alloc(10), mime: 'audio/mpeg' }, video: { buffer: Buffer.alloc(10) } }) }, chatbot: { askChatbot: async () => ({ answer: 'hello from bot' }) } })
+  return { bot, db, cfg, sent }
+}
+const msg = (id, text, extra = {}) => ({ message_id: 1, from: { id, first_name: 'User' + id, username: 'user' + id }, chat: { id, type: 'private' }, text, ...extra })
+
+test('plans and expiry', () => {
+  assert.equal(PLANS.monthly.priceUsd, 1.5)
+  assert.equal(PLANS.lifetime.priceUsd, 10)
+  assert.equal(expiryFor('lifetime'), null)
+  const exp = expiryFor('monthly', 0)
+  assert.equal(new Date(exp).getTime(), 30 * 86400000)
+  assert.equal(isExpired({ status: 'active', expiresAt: new Date(Date.now() - 1000).toISOString() }), true)
+  assert.equal(expiringSoon({ status: 'active', expiresAt: new Date(Date.now() + 86400000).toISOString() }), true)
+})
+
+test('languages: 25 with fallback', () => {
+  assert.equal(LANGUAGES.length, 25)
+  assert.equal(isLanguage('sw'), true)
+  assert.match(t('sw', 'buy'), /Nunua/)
+  assert.equal(t('sw', 'menuText'), t('en', 'menuText')) // fallback
+})
+
+test('config parsing and masking', () => {
+  assert.deepEqual(parseIds('1, 2 2,abc'), ['1', '2'])
+  const cfg = mergeConfig({ ownerId: '5' }, { adminIds: [], telegramToken: '', plans: {} })
+  assert.equal(cfg.ownerId, '5')
+  assert.ok(!mask('123456:abcdefghijklmnopqrstuvwxyz').includes('mnopqrst'))
+})
+
+test('first interaction asks language, then menu with images and add buttons', async () => {
+  const { bot, sent } = harness()
+  await bot.init()
+  await bot.handleMessage(msg(10, '/start'))
+  assert.match(sent.at(-1).params.text, /language/i)
+  await bot.handleCallback({ id: 'c1', from: { id: 10, first_name: 'A' }, message: { chat: { id: 10 } }, data: 'lang:sw' })
+  const menu = sent.at(-1)
+  assert.equal(menu.method, 'sendPhoto')
+  assert.match(menu.params.photo, /catbox/)
+  const flat = JSON.stringify(menu.params.reply_markup)
+  assert.match(flat, /startgroup=true/)
+  assert.match(flat, /startchannel=true/)
+  assert.match(flat, /Nunua/)
+})
+
+test('buy flow: proof, approve provisions once (idempotent)', async () => {
+  const { bot, db, sent } = harness()
+  await bot.init()
+  await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'lang:en' })
+  await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'plan:monthly' })
+  assert.match(sent.at(-1).params.text, /M-Pesa/)
+  await bot.handleMessage(msg(20, 'paid, code ABC123'))
+  const order = Object.values(db.data.orders)[0]
+  assert.equal(order.status, 'pending')
+  await bot.handleCallback({ id: 'c', from: { id: 1, first_name: 'Owner' }, message: { chat: { id: 1 } }, data: `approve:${order.id}` })
+  assert.equal(order.status, 'approved')
+  assert.equal(Object.keys(db.data.servers).length, 1)
+  // double approve must not create a second server
+  await bot.handleCallback({ id: 'c', from: { id: 1, first_name: 'Owner' }, message: { chat: { id: 1 } }, data: `approve:${order.id}` })
+  assert.equal(Object.keys(db.data.servers).length, 1)
+  const delivery = sent.find((s) => String(s.params?.text || '').includes('Your panel is ready'))
+  assert.ok(delivery)
+  assert.match(delivery.params.text, /secret-pass/)
+})
+
+test('admin management, ban/unban, issue at will', async () => {
+  const { bot, db, sent } = harness()
+  await bot.init()
+  await bot.handleMessage(msg(2, '/addadmin 3')) // not owner
+  assert.equal(db.data.admins.includes('3'), false)
+  await bot.handleMessage(msg(1, '/addadmin 3'))
+  assert.equal(bot.isAdmin('3'), true)
+  await bot.handleMessage(msg(3, '/ban 44 spamming'))
+  assert.ok(db.data.bans['44'])
+  await bot.handleMessage(msg(44, '/start'))
+  assert.match(sent.at(-1).params.text, /banned/i)
+  await bot.handleMessage(msg(3, '/unban 44'))
+  assert.equal(db.data.bans['44'], undefined)
+  await bot.handleMessage(msg(1, '/deladmin 3'))
+  assert.equal(bot.isAdmin('3'), false)
+  await bot.handleMessage(msg(1, '/issue 55 lifetime'))
+  assert.equal(Object.values(db.data.servers)[0].planId, 'lifetime')
+  assert.equal(Object.values(db.data.servers)[0].expiresAt, null)
+})
+
+test('get ID sends largest profile photo', async () => {
+  const { bot, sent } = harness()
+  await bot.init()
+  await bot.handleCallback({ id: 'c', from: { id: 30, first_name: 'Zed', username: 'zed' }, message: { chat: { id: 30 } }, data: 'lang:en' })
+  await bot.handleMessage(msg(30, '/id'))
+  const photo = sent.find((s) => s.method === 'sendPhoto' && s.params.photo === 'big')
+  assert.ok(photo)
+  assert.match(photo.params.caption, /30/)
+})
+
+test('music sends both audio and video; chatbot toggle replies', async () => {
+  const { bot, sent } = harness()
+  await bot.init()
+  await bot.handleCallback({ id: 'c', from: { id: 40, first_name: 'M' }, message: { chat: { id: 40 } }, data: 'lang:en' })
+  await bot.handleMessage(msg(40, '/music shape of you'))
+  assert.ok(sent.some((s) => s.method === 'sendAudio'))
+  assert.ok(sent.some((s) => s.method === 'sendVideo'))
+  await bot.handleMessage(msg(40, '/chatbot'))
+  await bot.handleMessage(msg(40, 'hello there'))
+  assert.match(sent.at(-1).params.text, /hello from bot/)
+})
+
+test('music parsing helpers and chatbot fallback', async () => {
+  assert.equal(bestMediaLink({ result: { download: 'https://cdn.example.com/song.mp3', thumb: 'https://x/y.jpg' } }, 'audio'), 'https://cdn.example.com/song.mp3')
+  assert.equal(sniffAudio(Buffer.concat([Buffer.from('ID3'), Buffer.alloc(20)])), 'audio/mpeg')
+  assert.match(fallbackAnswer('what is the price?'), /\$1\.50/)
+  const r = await askChatbot('hello', { env: {}, fetchImpl: async () => { throw new Error('down') } })
+  assert.equal(r.provider, 'fallback')
+})

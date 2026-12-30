@@ -1,0 +1,77 @@
+{
+  "_comment": "Import in Pterodactyl Admin > Nests > Import Egg. Then create a server with this egg and upload the bot zip contents.",
+  "author": "Tylor White",
+  "config": {
+    "files": "{}",
+    "logs": "{}",
+    "startup": "{\r\n    \"done\": \"polling for updates\"\r\n}",
+    "stop": "^C"
+  },
+  "description": "Telegram bot that sells and provisions Pterodactyl panel servers (Monthly $1.50, Lifetime $10).",
+  "docker_images": {
+    "Node.js 20": "ghcr.io/pterodactyl/yolks:nodejs_20"
+  },
+  "exported_at": "2026-12-30T00:00:00+03:00",
+  "features": null,
+  "file_denylist": [],
+  "meta": {
+    "update_url": null,
+    "version": "PTDL_v2"
+  },
+  "name": "TylorWhite Pterodactyl Reseller",
+  "scripts": {
+    "installation": {
+      "container": "node:20-alpine",
+      "entrypoint": "bash",
+      "script": "#!/bin/bash\ncd /mnt/server\nnpm install --omit=dev --no-audit --no-fund || true\n"
+    }
+  },
+  "startup": "npm install --omit=dev --no-audit --no-fund; node src/index.js",
+  "variables": [
+    {
+      "default_value": "",
+      "description": "From @BotFather. Leave empty to be prompted in console on first run.",
+      "env_variable": "TELEGRAM_BOT_TOKEN",
+      "name": "Telegram Bot Token",
+      "rules": "nullable|string|max:100",
+      "user_editable": true,
+      "user_viewable": true
+    },
+    {
+      "default_value": "",
+      "description": "Comma-separated. First ID is the owner.",
+      "env_variable": "ADMIN_IDS",
+      "name": "Admin Telegram IDs",
+      "rules": "nullable|string|max:200",
+      "user_editable": true,
+      "user_viewable": true
+    },
+    {
+      "default_value": "https://panel.sparta28-panel.boxd.sh",
+      "description": "Default: https://panel.sparta28-panel.boxd.sh",
+      "env_variable": "PTERODACTYL_URL",
+      "name": "Pterodactyl Panel URL",
+      "rules": "nullable|string|max:200",
+      "user_editable": true,
+      "user_viewable": true
+    },
+    {
+      "default_value": "",
+      "description": "Admin > Application API. Keep secret.",
+      "env_variable": "PTERODACTYL_API_KEY",
+      "name": "Pterodactyl Application API Key",
+      "rules": "nullable|string|max:200",
+      "user_editable": true,
+      "user_viewable": false
+    },
+    {
+      "default_value": "",
+      "description": "Shown to buyers, e.g. M-Pesa number / PayPal / crypto address.",
+      "env_variable": "PAYMENT_INFO",
+      "name": "Payment Info",
+      "rules": "nullable|string|max:500",
+      "user_editable": true,
+      "user_viewable": true
+    }
+  ]
+}

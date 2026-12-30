@@ -1,0 +1,456 @@
+'use strict'
+const crypto = require('crypto')
+const { esc } = require('./lib/telegram')
+const { t, LANGUAGES, isLanguage } = require('./lib/i18n')
+const { PLANS, expiryFor, isExpired, expiringSoon } = require('./lib/plans')
+const { getSong } = require('./lib/music')
+const { askChatbot } = require('./lib/chatbot')
+const { saveFileConfig, mask } = require('./lib/config')
+
+const MENU_IMAGES = [
+  'https://files.catbox.moe/mwhmtj.jpg',
+  'https://files.catbox.moe/qzf6vw.jpeg',
+  'https://files.catbox.moe/ep9vkw.jpeg',
+  'https://files.catbox.moe/oaydld.jpeg',
+  'https://files.catbox.moe/qy7bq5.jpeg'
+]
+const BOT_NAME = 'TylorWhite Pterodactyl reseller'
+
+function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askChatbot } }) {
+  const pending = new Map() // userId -> {action, ...}
+  const rate = new Map()
+  let me = null
+
+  const isOwner = (id) => String(id) === String(cfg.ownerId)
+  const isAdmin = (id) => isOwner(id) || db.data.admins.includes(String(id)) || (cfg.adminIds || []).includes(String(id))
+  const isBanned = (id) => Boolean(db.data.bans[String(id)])
+  function user(from) {
+    const id = String(from.id)
+    if (!db.data.users[id]) db.data.users[id] = { id, firstName: from.first_name || '', username: from.username || '', lang: null, chatbot: false, menuIndex: 0, createdAt: new Date().toISOString() }
+    const u = db.data.users[id]
+    u.firstName = from.first_name || u.firstName
+    u.username = from.username || u.username
+    return u
+  }
+  const langOf = (u) => u.lang || 'en'
+  function rateLimited(id) {
+    const now = Date.now()
+    const hits = (rate.get(id) || []).filter((x) => now - x < 10000)
+    hits.push(now)
+    rate.set(id, hits)
+    return hits.length > 12
+  }
+  const send = (chatId, text, extra = {}) => tg.call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...extra })
+  const kb = (rows) => ({ reply_markup: { inline_keyboard: rows } })
+  const btn = (text, data) => ({ text, callback_data: data })
+
+  function mainKeyboard(u) {
+    const l = langOf(u)
+    const rows = [
+      [btn(t(l, 'buy'), 'buy'), btn(t(l, 'myServers'), 'myservers')],
+      [btn(t(l, 'music'), 'music'), btn(t(l, 'getId'), 'getid')],
+      [btn(t(l, 'chatbot') + (u.chatbot ? ' ✅' : ''), 'chatbot'), btn(t(l, 'language'), 'language')],
+      [{ text: t(l, 'addGroup'), url: `https://t.me/${me?.username || ''}?startgroup=true` }, { text: t(l, 'addChannel'), url: `https://t.me/${me?.username || ''}?startchannel=true` }],
+      [btn(t(l, 'help'), 'help')]
+    ]
+    if (isAdmin(u.id)) rows.push([btn(t(l, 'admin'), 'admin')])
+    return kb(rows)
+  }
+  async function sendMenu(chatId, u) {
+    const l = langOf(u)
+    const caption = `👑 <b>${BOT_NAME}</b>\n${t(l, 'welcome')}, ${esc(u.firstName || 'friend')}!\n\n${t(l, 'menuText')}\n\n💰 Monthly <b>$1.50/month</b> · Lifetime <b>$10</b>\n<i>Owner: Tylor White</i>`
+    const image = MENU_IMAGES[(u.menuIndex || 0) % MENU_IMAGES.length]
+    u.menuIndex = (u.menuIndex || 0) + 1
+    db.saveSoon()
+    try {
+      return await tg.call('sendPhoto', { chat_id: chatId, photo: image, caption, parse_mode: 'HTML', ...mainKeyboard(u) })
+    } catch {
+      return send(chatId, caption, mainKeyboard(u))
+    }
+  }
+  function languageKeyboard() {
+    const rows = []
+    for (let i = 0; i < LANGUAGES.length; i += 3) rows.push(LANGUAGES.slice(i, i + 3).map((l) => btn(l.name, `lang:${l.code}`)))
+    return kb(rows)
+  }
+  async function askLanguage(chatId, u) {
+    return send(chatId, `🌐 ${t(langOf(u), 'chooseLanguage')}`, languageKeyboard())
+  }
+  async function notifyAdmins(text, extra = {}) {
+    const ids = [...new Set([cfg.ownerId, ...db.data.admins, ...(cfg.adminIds || [])].filter(Boolean))]
+    for (const id of ids) { try { await send(id, text, extra) } catch {} }
+  }
+
+  // ---------- provisioning ----------
+  async function provision({ telegramId, planId, orderId = null, resources = null, issuedBy = null }) {
+    if (orderId) {
+      const order = db.data.orders[orderId]
+      if (!order) throw new Error('Order not found')
+      if (order.status === 'approved' && order.serverId) return db.data.servers[order.serverId] // idempotent
+      if (order.status === 'provisioning') throw new Error('This order is already being provisioned.')
+      order.status = 'provisioning'
+      db.save()
+    }
+    try {
+      const buyer = db.data.users[String(telegramId)] || { id: String(telegramId), firstName: 'Customer', username: '' }
+      const { user: panelUser, password, created } = await panel.ensureUser({ telegramId, firstName: buyer.firstName, username: buyer.username })
+      const server = await panel.createServer({ userId: panelUser.id, name: `${PLANS[planId].name}-${telegramId}`, planId, resources })
+      const id = `srv${++db.data.counters.server}`
+      const record = {
+        id, telegramId: String(telegramId), planId, orderId, issuedBy,
+        panelServerId: server.id, identifier: server.identifier, name: server.name,
+        panelUsername: panelUser.username, panelEmail: panelUser.email,
+        status: 'active', createdAt: new Date().toISOString(), expiresAt: expiryFor(planId), warnedAt: null
+      }
+      db.data.servers[id] = record
+      if (orderId) { db.data.orders[orderId].status = 'approved'; db.data.orders[orderId].serverId = id }
+      db.save()
+      const lines = [
+        '🎉 <b>Your panel is ready!</b>', '',
+        `🌐 Panel: ${esc(cfg.panelUrl)}`,
+        `👤 Username: <code>${esc(panelUser.username)}</code>`,
+        password ? `🔑 Password: <code>${esc(password)}</code>\n⚠️ Save it now and change it after first login. It is shown only once.` : '🔑 Use your existing panel password (same account as before).',
+        `🖥 Server: ${esc(server.name)} (${esc(server.identifier || '')})`,
+        `📦 Plan: ${PLANS[planId].name}`,
+        `⏰ Expires: ${record.expiresAt ? new Date(record.expiresAt).toUTCString() : 'Never (lifetime)'}`
+      ]
+      try { await send(telegramId, lines.join('\n')) } catch {}
+      return record
+    } catch (error) {
+      if (orderId && db.data.orders[orderId]) { db.data.orders[orderId].status = 'pending'; db.save() }
+      throw error
+    }
+  }
+
+  async function checkExpiry() {
+    for (const server of Object.values(db.data.servers)) {
+      try {
+        if (expiringSoon(server) && !server.warnedAt) {
+          server.warnedAt = new Date().toISOString(); db.saveSoon()
+          await send(server.telegramId, `⚠️ Your Monthly panel <b>${esc(server.name)}</b> expires on ${new Date(server.expiresAt).toUTCString()}. Renew for $1.50 to keep it.`, kb([[btn('🔄 Renew', `renew:${server.id}`)]])).catch(() => {})
+        }
+        if (isExpired(server)) {
+          await panel.suspend(server.panelServerId)
+          server.status = 'suspended'; db.save()
+          await send(server.telegramId, `⏸ Your Monthly panel <b>${esc(server.name)}</b> expired and was suspended. Renew for $1.50 to restore it.`).catch(() => {})
+          await notifyAdmins(`⏸ Server ${esc(server.name)} (user ${server.telegramId}) expired and was suspended.`)
+        }
+      } catch (e) { console.error('[expiry]', server.id, e.message) }
+    }
+  }
+
+  // ---------- flows ----------
+  async function startBuy(chatId, u) {
+    const l = langOf(u)
+    return send(chatId, `🛒 <b>${t(l, 'plans')}</b>\n\n📅 <b>Monthly — $1.50/month</b>\n♾️ <b>Lifetime — $10 once</b>`, kb([
+      [btn(`📅 ${t(l, 'monthly')}`, 'plan:monthly')],
+      [btn(`♾️ ${t(l, 'lifetime')}`, 'plan:lifetime')],
+      [btn(t(l, 'back'), 'menu')]
+    ]))
+  }
+  async function choosePlan(chatId, u, planId, renewServerId = null) {
+    const plan = PLANS[planId]
+    if (!plan) return
+    const orderId = `ord${++db.data.counters.order}`
+    db.data.orders[orderId] = { id: orderId, telegramId: u.id, planId, amountUsd: plan.priceUsd, status: 'awaiting_proof', renewServerId, createdAt: new Date().toISOString() }
+    pending.set(u.id, { action: 'proof', orderId })
+    db.save()
+    const pay = cfg.paymentInfo || db.data.settings.paymentInfo || '⚠️ Payment info not set yet — contact an admin.'
+    return send(chatId, `🧾 <b>Order ${orderId}</b> — ${plan.name} <b>$${plan.priceUsd.toFixed(2)}</b>\n\n💳 <b>Pay here:</b>\n${esc(pay)}\n\n${t(langOf(u), 'sendProof')}`)
+  }
+  async function submitProof(msg, u, proofText) {
+    const state = pending.get(u.id)
+    if (!state || state.action !== 'proof') return false
+    const order = db.data.orders[state.orderId]
+    if (!order) return false
+    order.status = 'pending'
+    order.proof = proofText
+    pending.delete(u.id)
+    db.save()
+    await send(msg.chat.id, t(langOf(u), 'proofReceived'))
+    const text = `🧾 <b>New payment proof</b>\nOrder: ${order.id}\nUser: ${esc(u.firstName)} (@${esc(u.username || '-')}) ID <code>${u.id}</code>\nPlan: ${PLANS[order.planId].name} $${order.amountUsd.toFixed(2)}\nProof: ${esc(proofText)}`
+    await notifyAdmins(text, kb([[btn('✅ Approve', `approve:${order.id}`), btn('❌ Reject', `reject:${order.id}`)]]))
+    return true
+  }
+  async function myServers(chatId, u) {
+    const mine = Object.values(db.data.servers).filter((s) => s.telegramId === u.id)
+    if (!mine.length) return send(chatId, t(langOf(u), 'noServers'), kb([[btn(t(langOf(u), 'buy'), 'buy')]]))
+    for (const s of mine) {
+      const rows = s.planId === 'monthly' ? [[btn(t(langOf(u), 'renew'), `renew:${s.id}`)]] : []
+      await send(chatId, `🖥 <b>${esc(s.name)}</b>\n📦 ${PLANS[s.planId].name} · ${esc(s.status)}\n⏰ ${t(langOf(u), 'expires')}: ${s.expiresAt ? new Date(s.expiresAt).toUTCString() : t(langOf(u), 'never')}\n🌐 ${esc(cfg.panelUrl || '')}`, kb(rows))
+    }
+  }
+  async function getId(chatId, from, u) {
+    const caption = `🪪 <b>Your Telegram ID</b>\n\n🆔 ID: <code>${from.id}</code>\n👤 Name: ${esc([from.first_name, from.last_name].filter(Boolean).join(' '))}\n🔗 Username: ${from.username ? '@' + esc(from.username) : '-'}\n🌐 Language: ${esc(langOf(u))}`
+    try {
+      const photos = await tg.call('getUserProfilePhotos', { user_id: from.id, limit: 1 })
+      const sizes = photos?.photos?.[0]
+      if (sizes?.length) {
+        return await tg.call('sendPhoto', { chat_id: chatId, photo: sizes[sizes.length - 1].file_id, caption, parse_mode: 'HTML' })
+      }
+    } catch {}
+    return send(chatId, caption)
+  }
+  async function handleMusic(chatId, u, query) {
+    await send(chatId, `${t(langOf(u), 'searching')} ${esc(query)}`)
+    try {
+      const result = await music.getSong(query)
+      const title = `${result.track.title}${result.track.artist ? ' — ' + result.track.artist : ''}`
+      let sentAny = false
+      if (result.audio) {
+        await tg.callForm('sendAudio', { chat_id: String(chatId), title: result.track.title.slice(0, 64), performer: (result.track.artist || '').slice(0, 64), caption: `🎵 ${title}` }, { audio: { name: 'song.mp3', buffer: result.audio.buffer, type: result.audio.mime } })
+        sentAny = true
+      } else if (result.preview) {
+        await tg.call('sendAudio', { chat_id: chatId, audio: result.preview.url, title: result.preview.title || result.track.title, caption: `🎵 ${title} (preview — full audio provider unavailable)` })
+        sentAny = true
+      }
+      if (result.video) {
+        await tg.callForm('sendVideo', { chat_id: String(chatId), caption: `🎬 ${title}`, supports_streaming: 'true' }, { video: { name: 'video.mp4', buffer: result.video.buffer, type: 'video/mp4' } })
+        sentAny = true
+      }
+      if (!sentAny) throw new Error(result.audioError || result.videoError || 'no media')
+      if (!result.video) await send(chatId, `🎬 Video: ${result.track.url}`)
+    } catch (e) {
+      console.error('[music]', e.message)
+      await send(chatId, t(langOf(u), 'musicFailed'))
+    }
+  }
+  function adminKeyboard(u) {
+    return kb([
+      [btn('🎁 Issue Panel', 'admin:issue'), btn('🧾 Pending Orders', 'admin:orders')],
+      [btn('👑 Admins', 'admin:admins'), btn('🚫 Banned', 'admin:banned')],
+      [btn('⚙️ Setup Panel/Payment', 'admin:setup'), btn('📣 Broadcast', 'admin:broadcast')],
+      [btn(t(langOf(u), 'back'), 'menu')]
+    ])
+  }
+  async function handleAdminAction(chatId, u, action) {
+    if (action === 'issue') { pending.set(u.id, { action: 'issue' }); return send(chatId, '🎁 Send: <code>telegram_id plan</code> e.g. <code>123456789 monthly</code> or <code>123456789 lifetime 4096 10240 200</code> (RAM disk CPU optional).') }
+    if (action === 'orders') {
+      const pendingOrders = Object.values(db.data.orders).filter((o) => o.status === 'pending')
+      if (!pendingOrders.length) return send(chatId, '🧾 No pending orders.')
+      for (const o of pendingOrders) await send(chatId, `🧾 ${o.id} · user ${o.telegramId} · ${PLANS[o.planId].name} $${o.amountUsd.toFixed(2)}\nProof: ${esc(o.proof || '-')}`, kb([[btn('✅ Approve', `approve:${o.id}`), btn('❌ Reject', `reject:${o.id}`)]]))
+      return
+    }
+    if (action === 'admins') {
+      const list = [...new Set([cfg.ownerId, ...db.data.admins])].map((id) => `${id}${String(id) === String(cfg.ownerId) ? ' (owner)' : ''}`).join('\n')
+      return send(chatId, `👑 <b>Admins</b>\n${esc(list)}\n\nOwner commands: /addadmin ID · /deladmin ID`)
+    }
+    if (action === 'banned') {
+      const list = Object.entries(db.data.bans).map(([id, b]) => `${id} — ${b.reason || 'no reason'}`).join('\n') || 'None'
+      return send(chatId, `🚫 <b>Banned</b>\n${esc(list)}\n\n/ban ID reason · /unban ID`)
+    }
+    if (action === 'setup') {
+      if (!isOwner(u.id)) return send(chatId, 'Only the owner can change setup.')
+      pending.set(u.id, { action: 'setup', step: 'panelUrl', values: {} })
+      return send(chatId, `⚙️ Setup\nCurrent panel: ${esc(cfg.panelUrl || 'not set')} · key ${cfg.panelApiKey ? mask(cfg.panelApiKey) : 'not set'}\n\nSend panel URL (or "keep"): `)
+    }
+    if (action === 'broadcast') { pending.set(u.id, { action: 'broadcast' }); return send(chatId, '📣 Send the broadcast message text:') }
+  }
+  async function setupStep(chatId, u, state, text) {
+    const steps = [
+      ['panelUrl', 'Send Application API key (or "keep"):'],
+      ['panelApiKey', 'Send egg ID (number, or "keep"):'],
+      ['eggId', 'Send nest ID (number, or "keep"):'],
+      ['nestId', 'Send location ID (number, or "keep"):'],
+      ['locationId', 'Send payment info shown to buyers (or "keep"):'],
+      ['paymentInfo', null]
+    ]
+    const idx = steps.findIndex(([k]) => k === state.step)
+    if (text.toLowerCase() !== 'keep') {
+      state.values[state.step] = ['eggId', 'nestId', 'locationId'].includes(state.step) ? Number(text) || null : text.replace(/\/+$/, '')
+    }
+    const next = steps[idx + 1]
+    if (!next) {
+      Object.assign(cfg, state.values)
+      saveFileConfig(cfg)
+      pending.delete(u.id)
+      let note = ''
+      try { await panel.validate(); note = '✅ Panel API validated.' } catch (e) { note = `⚠️ Panel check: ${e.message}` }
+      return send(chatId, `⚙️ Setup saved.\nPanel: ${esc(cfg.panelUrl)}\n${note}`)
+    }
+    state.step = next[0]
+    return send(chatId, next[1])
+  }
+
+  async function handleCallback(cb) {
+    const from = cb.from
+    const u = user(from)
+    const chatId = cb.message?.chat?.id || from.id
+    await tg.call('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {})
+    if (isBanned(u.id) && !isAdmin(u.id)) return send(chatId, t(langOf(u), 'banned'))
+    const data = String(cb.data || '')
+    if (data.startsWith('lang:')) {
+      const code = data.slice(5)
+      if (isLanguage(code)) { u.lang = code; db.save(); return sendMenu(chatId, u) }
+      return
+    }
+    if (!u.lang && !isAdmin(u.id)) return askLanguage(chatId, u)
+    if (data === 'menu') return sendMenu(chatId, u)
+    if (data === 'buy') return startBuy(chatId, u)
+    if (data.startsWith('plan:')) return choosePlan(chatId, u, data.slice(5))
+    if (data.startsWith('renew:')) {
+      const s = db.data.servers[data.slice(6)]
+      if (s && s.telegramId === u.id) return choosePlan(chatId, u, 'monthly', s.id)
+      return
+    }
+    if (data === 'myservers') return myServers(chatId, u)
+    if (data === 'getid') return getId(chatId, from, u)
+    if (data === 'language') return askLanguage(chatId, u)
+    if (data === 'music') { pending.set(u.id, { action: 'music' }); return send(chatId, `🎵 ${t(langOf(u), 'askSong')}`) }
+    if (data === 'chatbot') {
+      u.chatbot = !u.chatbot; db.save()
+      return send(chatId, u.chatbot ? t(langOf(u), 'chatAsk') : t(langOf(u), 'chatOff'))
+    }
+    if (data === 'help') return send(chatId, `❓ <b>Help</b>\n/start menu · /buy plans · /myservers · /music song · /id · /language\nPlans: Monthly $1.50 · Lifetime $10\nAdmins approve payments, then your panel is created automatically.`, kb([[btn(t(langOf(u), 'back'), 'menu')]]))
+    if (data === 'admin' || data.startsWith('admin:')) {
+      if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
+      if (data === 'admin') return send(chatId, '👑 <b>Admin panel</b>', adminKeyboard(u))
+      return handleAdminAction(chatId, u, data.slice(6))
+    }
+    if (data.startsWith('approve:') || data.startsWith('reject:')) {
+      if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
+      const orderId = data.split(':')[1]
+      const order = db.data.orders[orderId]
+      if (!order) return send(chatId, 'Order not found.')
+      if (data.startsWith('reject:')) {
+        order.status = 'rejected'; db.save()
+        await send(order.telegramId, '❌ Your payment was not approved. Contact an admin if this is a mistake.').catch(() => {})
+        return send(chatId, `❌ Order ${orderId} rejected.`)
+      }
+      try {
+        if (order.renewServerId && db.data.servers[order.renewServerId]) {
+          const s = db.data.servers[order.renewServerId]
+          s.expiresAt = expiryFor('monthly', Math.max(Date.now(), new Date(s.expiresAt || 0).getTime()))
+          s.status = 'active'; s.warnedAt = null
+          order.status = 'approved'; db.save()
+          await panel.unsuspend(s.panelServerId).catch(() => {})
+          await send(order.telegramId, `✅ Renewed! <b>${esc(s.name)}</b> now expires ${new Date(s.expiresAt).toUTCString()}.`).catch(() => {})
+          return send(chatId, `✅ Renewal ${orderId} approved.`)
+        }
+        const record = await provision({ telegramId: order.telegramId, planId: order.planId, orderId })
+        return send(chatId, `✅ Order ${orderId} approved. Server ${esc(record.name)} created for ${order.telegramId}.`)
+      } catch (e) {
+        return send(chatId, `❌ Provisioning failed: ${esc(e.message)}\nOrder stays pending — fix setup, then approve again.`)
+      }
+    }
+  }
+
+  async function handleMessage(msg) {
+    const from = msg.from
+    if (!from || from.is_bot) return
+    const u = user(from)
+    const chatId = msg.chat.id
+    const text = String(msg.text || msg.caption || '').trim()
+    if (rateLimited(u.id) && !isAdmin(u.id)) return send(chatId, t(langOf(u), 'rateLimited')).catch(() => {})
+    if (isBanned(u.id) && !isAdmin(u.id)) return send(chatId, `${t(langOf(u), 'banned')}${db.data.bans[u.id]?.reason ? `\nReason: ${esc(db.data.bans[u.id].reason)}` : ''}`)
+    const [cmdRaw, ...args] = text.split(/\s+/)
+    const cmd = (cmdRaw || '').toLowerCase().replace(/@\w+$/, '')
+
+    // Admin commands first (work even before language choice for owner setup)
+    if (cmd === '/addadmin' || cmd === '/deladmin') {
+      if (!isOwner(u.id)) return send(chatId, 'Only the owner can manage admins.')
+      const target = args[0]
+      if (!/^\d+$/.test(target || '')) return send(chatId, `Usage: ${cmd} telegram_id`)
+      if (cmd === '/addadmin') { if (!db.data.admins.includes(target)) db.data.admins.push(target) }
+      else db.data.admins = db.data.admins.filter((x) => x !== target)
+      db.save()
+      return send(chatId, cmd === '/addadmin' ? `👑 Admin added: ${target}` : `👑 Admin removed: ${target}`)
+    }
+    if (cmd === '/ban' || cmd === '/unban') {
+      if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
+      const target = args[0] || (msg.reply_to_message?.from?.id ? String(msg.reply_to_message.from.id) : '')
+      if (!/^\d+$/.test(target || '')) return send(chatId, `Usage: ${cmd} telegram_id [reason] (or reply to their message)`)
+      if (isOwner(target)) return send(chatId, 'You cannot ban the owner.')
+      if (cmd === '/ban') db.data.bans[target] = { reason: args.slice(1).join(' '), by: u.id, at: new Date().toISOString() }
+      else delete db.data.bans[target]
+      db.save()
+      await send(target, cmd === '/ban' ? '🚫 You have been banned from this bot.' : '✅ You have been unbanned.').catch(() => {})
+      return send(chatId, cmd === '/ban' ? `🚫 Banned ${target}` : `✅ Unbanned ${target}`)
+    }
+    if (cmd === '/issue') {
+      if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
+      const [target, planId, ram, disk, cpu] = args
+      if (!/^\d+$/.test(target || '') || !PLANS[planId]) return send(chatId, 'Usage: /issue telegram_id monthly|lifetime [ram disk cpu]')
+      try {
+        const resources = ram ? { memory: Number(ram), disk: Number(disk || 5120), cpu: Number(cpu || 100) } : null
+        const record = await provision({ telegramId: target, planId, resources, issuedBy: u.id })
+        return send(chatId, `🎁 Issued ${esc(record.name)} to ${target} (${PLANS[planId].name}).`)
+      } catch (e) { return send(chatId, `❌ Issue failed: ${esc(e.message)}`) }
+    }
+    if (cmd === '/setup') {
+      if (!isOwner(u.id)) return send(chatId, 'Only the owner can change setup.')
+      return handleAdminAction(chatId, u, 'setup')
+    }
+    if (cmd === '/admin') {
+      if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
+      return send(chatId, '👑 <b>Admin panel</b>', adminKeyboard(u))
+    }
+
+    if (!u.lang && msg.chat.type === 'private') return askLanguage(chatId, u)
+
+    const state = pending.get(u.id)
+    if (state && msg.chat.type === 'private' && !text.startsWith('/')) {
+      if (state.action === 'proof') {
+        const proof = msg.photo ? `photo:${msg.photo[msg.photo.length - 1].file_id} ${text}` : text
+        if (proof) return submitProof(msg, u, proof)
+      }
+      if (state.action === 'music') { pending.delete(u.id); return handleMusic(chatId, u, text) }
+      if (state.action === 'issue' && isAdmin(u.id)) {
+        pending.delete(u.id)
+        return handleMessage({ ...msg, text: `/issue ${text}` })
+      }
+      if (state.action === 'setup' && isOwner(u.id)) return setupStep(chatId, u, state, text)
+      if (state.action === 'broadcast' && isAdmin(u.id)) {
+        pending.delete(u.id)
+        let sent = 0
+        for (const id of Object.keys(db.data.users)) { try { await send(id, `📣 ${esc(text)}`); sent++ } catch {} }
+        return send(chatId, `📣 Broadcast sent to ${sent} users.`)
+      }
+    }
+    if (msg.photo && state?.action === 'proof') return submitProof(msg, u, `photo:${msg.photo[msg.photo.length - 1].file_id} ${text}`)
+
+    switch (cmd) {
+      case '/start': case '/menu': return sendMenu(chatId, u)
+      case '/buy': return startBuy(chatId, u)
+      case '/myservers': return myServers(chatId, u)
+      case '/id': case '/getid': return getId(chatId, from, u)
+      case '/language': return askLanguage(chatId, u)
+      case '/music': case '/song': case '/play': {
+        const q = args.join(' ')
+        if (!q) { pending.set(u.id, { action: 'music' }); return send(chatId, `🎵 ${t(langOf(u), 'askSong')}`) }
+        return handleMusic(chatId, u, q)
+      }
+      case '/chatbot': case '/chat': {
+        const q = args.join(' ')
+        if (!q) { u.chatbot = !u.chatbot; db.save(); return send(chatId, u.chatbot ? t(langOf(u), 'chatAsk') : t(langOf(u), 'chatOff')) }
+        const { answer } = await chatbot.askChatbot(q)
+        return send(chatId, esc(answer.slice(0, 3500)))
+      }
+      case '/help': return handleCallback({ id: 'x', from, message: msg, data: 'help' })
+      default: break
+    }
+    if (msg.chat.type === 'private' && text) {
+      if (u.chatbot) {
+        try {
+          const { answer } = await chatbot.askChatbot(text)
+          return send(chatId, esc(answer.slice(0, 3500)))
+        } catch { return send(chatId, '🤖 Chatbot is unavailable right now.') }
+      }
+      return sendMenu(chatId, u)
+    }
+  }
+
+  async function init() {
+    me = await tg.call('getMe')
+    await tg.call('deleteWebhook', { drop_pending_updates: false }).catch(() => {})
+    await tg.call('setMyCommands', { commands: [
+      { command: 'start', description: 'Open menu' }, { command: 'buy', description: 'Buy a panel' },
+      { command: 'myservers', description: 'My servers' }, { command: 'music', description: 'Get a song audio+video' },
+      { command: 'id', description: 'Get my ID' }, { command: 'language', description: 'Change language' },
+      { command: 'chatbot', description: 'Toggle chatbot' }, { command: 'admin', description: 'Admin panel' }
+    ] }).catch(() => {})
+    return me
+  }
+  return { handleMessage, handleCallback, init, checkExpiry, provision, isAdmin, isOwner, get me() { return me } }
+}
+module.exports = { createBot, MENU_IMAGES, BOT_NAME }
