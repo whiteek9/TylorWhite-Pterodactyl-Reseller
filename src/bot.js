@@ -277,6 +277,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn('⚙️ Setup Panel/Payment', 'admin:setup'), btn('📣 Broadcast', 'admin:broadcast')],
       [btn('🗑️ Delete Server', 'admin:deleteserver')],
       [btn('⭐ Add Premium', 'admin:addprem'), btn('👑 Add Owner', 'admin:addowner')],
+      [btn('🖥 Bot Servers', 'admin:botservers')],
       [btn(t(langOf(u), 'back'), 'menu')]
     ])
   }
@@ -296,6 +297,12 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     return send(chatId, `✅ Deleted server <b>${esc(srv.name)}</b> of user <code>${esc(srv.telegramId)}</code>.`)
   }
   async function handleAdminAction(chatId, u, action) {
+    if (action === 'botservers') {
+      const list = Object.values(db.data.servers)
+      if (!list.length) return send(chatId, '🖥 No servers created through the bot yet.')
+      const lines = list.map((x, i) => `${i + 1}. <b>${esc(x.name)}</b> (${esc(x.identifier || '')})\n   👤 User <code>${esc(x.telegramId)}</code> · ${PLANS[x.planId].name} · ${esc(x.status)}\n   📅 ${String(x.createdAt).slice(0, 10)} · Expires: ${x.expiresAt ? String(x.expiresAt).slice(0, 10) : 'never'}`)
+      return send(chatId, `🖥 <b>Servers created through the bot (${list.length})</b>\n<i>Manual panel servers are not listed.</i>\n\n${lines.join('\n\n')}`)
+    }
     if (action === 'addprem' || action === 'addowner') {
       if (!isOwner(u.id)) return send(chatId, 'Only an owner can add premium/owners.')
       pending.set(u.id, { action })
@@ -487,6 +494,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       if (!isOwner(u.id)) return send(chatId, 'Only the owner can change setup.')
       return handleAdminAction(chatId, u, 'setup')
     }
+    if (cmd === '/botservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'botservers') }
     if (cmd === '/admin') {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
       return send(chatId, '👑 <b>Admin panel</b>', adminKeyboard(u))
