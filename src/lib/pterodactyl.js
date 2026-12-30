@@ -28,7 +28,14 @@ function createPanel(cfg, { fetchImpl = globalThis.fetch } = {}) {
     return { ok: true, users: data?.meta?.pagination?.total ?? null }
   }
   async function eggDefaults() {
-    const data = await api('GET', `/nests/${cfg.nestId || 1}/eggs/${cfg.eggId || 1}?include=variables`)
+    let data
+    try { data = await api('GET', `/nests/${cfg.nestId || 1}/eggs/${cfg.eggId || 1}?include=variables`) }
+    catch (e) {
+      if (e.status !== 404) throw e
+      // SPARTA-28 fork: eggs are direct, no nests route.
+      try { data = await api('GET', `/eggs/${cfg.eggId || 15}?include=variables`) }
+      catch { data = { attributes: { docker_image: 'ghcr.io/pterodactyl/yolks:nodejs_22', startup: 'export PORT=${SERVER_PORT}; npm start' } } }
+    }
     const egg = data.attributes || {}
     const environment = {}
     for (const v of egg.relationships?.variables?.data || []) {
@@ -60,17 +67,14 @@ function createPanel(cfg, { fetchImpl = globalThis.fetch } = {}) {
   async function createServer({ userId, name, planId, resources }) {
     const egg = await eggDefaults()
     const limits = resources || planResources(planId, cfg)
-    const allocation = cfg.nodeId ? { node_id: Number(cfg.nodeId) } : null
     const body = {
       name: String(name).slice(0, 60), user: userId, egg: Number(cfg.eggId || 1),
       docker_image: egg.dockerImage, startup: egg.startup, environment: egg.environment,
       limits: { memory: limits.memory, swap: 0, disk: limits.disk, io: 500, cpu: limits.cpu },
       feature_limits: { databases: 1, allocations: 1, backups: 1 },
-      deploy: allocation ? undefined : { locations: [Number(cfg.locationId || 1)], dedicated_ip: false, port_range: [] },
-      allocation: allocation ? { default: 0 } : undefined,
+      deploy: { locations: [Number(cfg.locationId || 1)], dedicated_ip: false, port_range: [] },
       start_on_completion: true, skip_scripts: false, oom_disabled: false
     }
-    if (allocation) { delete body.deploy; body.node_id = allocation.node_id }
     const data = await api('POST', '/servers', body)
     return data.attributes
   }
