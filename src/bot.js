@@ -265,10 +265,27 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn('🎁 Issue Panel', 'admin:issue'), btn('🧾 Pending Orders', 'admin:orders')],
       [btn('👑 Admins', 'admin:admins'), btn('🚫 Banned', 'admin:banned')],
       [btn('⚙️ Setup Panel/Payment', 'admin:setup'), btn('📣 Broadcast', 'admin:broadcast')],
+      [btn('🗑️ Delete Server', 'admin:deleteserver')],
       [btn(t(langOf(u), 'back'), 'menu')]
     ])
   }
+  async function promptDeleteByUser(chatId, u, targetId) {
+    const mine = Object.values(db.data.servers).filter((x) => x.telegramId === String(targetId))
+    if (!mine.length) return send(chatId, `No servers found for user <code>${esc(targetId)}</code>.`)
+    for (const srv of mine) {
+      await send(chatId, `🗑️ Delete <b>${esc(srv.name)}</b> (${esc(srv.identifier || '')})\nOwner: <code>${esc(srv.telegramId)}</code> · ${PLANS[srv.planId].name}\n⚠️ This permanently deletes the server and its files.`, kb([[btn('✅ Yes, delete', `delserver:${srv.id}`), btn('❌ Cancel', 'admin')]]))
+    }
+  }
+  async function deleteServerRecord(chatId, u, recordId) {
+    const srv = db.data.servers[recordId]
+    if (!srv) return send(chatId, 'Server not found (already deleted?).')
+    try { await panel.deleteServer(srv.panelServerId) } catch (e) { if (e.status !== 404) return send(chatId, `❌ Delete failed: ${esc(e.message)}`) }
+    delete db.data.servers[recordId]; db.save()
+    await send(srv.telegramId, `🗑️ Your server <b>${esc(srv.name)}</b> was deleted by an admin.`).catch(() => {})
+    return send(chatId, `✅ Deleted server <b>${esc(srv.name)}</b> of user <code>${esc(srv.telegramId)}</code>.`)
+  }
   async function handleAdminAction(chatId, u, action) {
+    if (action === 'deleteserver') { pending.set(u.id, { action: 'deleteUser' }); return send(chatId, '🗑️ Send the <b>user Telegram ID</b> whose server you want to delete:') }
     if (action === 'issue') { pending.set(u.id, { action: 'issue' }); return send(chatId, '🎁 Send: <code>telegram_id plan</code> e.g. <code>123456789 monthly</code> or <code>123456789 lifetime 4096 10240 200</code> (RAM disk CPU optional).') }
     if (action === 'orders') {
       const pendingOrders = Object.values(db.data.orders).filter((o) => o.status === 'pending')
@@ -348,6 +365,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       return send(chatId, u.chatbot ? t(langOf(u), 'chatAsk') : t(langOf(u), 'chatOff'))
     }
     if (data === 'help') return send(chatId, `❓ <b>Help</b>\n/start menu · /buy plans · /myservers · /music song · /id · /language\nPlans: Monthly $1.50 · Lifetime $10\nAdmins approve payments, then your panel is created automatically.`, kb([[btn(t(langOf(u), 'back'), 'menu')]]))
+    if (data.startsWith('delserver:')) { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return deleteServerRecord(chatId, u, data.slice(10)) }
     if (data === 'admin' || data.startsWith('admin:')) {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
       if (data === 'admin') return send(chatId, '👑 <b>Admin panel</b>', adminKeyboard(u))
@@ -444,6 +462,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       if (state.action === 'panelPassword') return submitPanelPassword(chatId, u, text)
       if (state.action === 'mpesaNumber') return submitMpesaNumber(chatId, u, text)
       if (state.action === 'music') { pending.delete(u.id); return handleMusic(chatId, u, text) }
+      if (state.action === 'deleteUser' && isAdmin(u.id)) { pending.delete(u.id); const tid = text.trim(); if (!/^\d+$/.test(tid)) return send(chatId, 'Send a numeric Telegram ID.'); return promptDeleteByUser(chatId, u, tid) }
       if (state.action === 'issue' && isAdmin(u.id)) {
         pending.delete(u.id)
         return handleMessage({ ...msg, text: `/issue ${text}` })
