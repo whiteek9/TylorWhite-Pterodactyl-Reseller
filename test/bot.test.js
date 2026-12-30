@@ -22,6 +22,7 @@ function harness() {
     call: async (method, params) => {
       sent.push({ method, params })
       if (method === 'getMe') return { id: 99, username: 'TylorWhiteResellerBot' }
+      if (method === 'getChatMember') return { status: 'member' }
       if (method === 'getUserProfilePhotos') return { photos: [[{ file_id: 'small' }, { file_id: 'big' }]] }
       return {}
     },
@@ -69,6 +70,8 @@ test('first interaction asks language, then menu with images and add buttons', a
   await bot.handleMessage(msg(10, '/start'))
   assert.match(sent.at(-1).params.text, /language/i)
   await bot.handleCallback({ id: 'c1', from: { id: 10, first_name: 'A' }, message: { chat: { id: 10 } }, data: 'lang:sw' })
+  assert.match(sent.at(-1).params.text, /Join our group/)
+  await bot.handleCallback({ id: 'c2', from: { id: 10, first_name: 'A' }, message: { chat: { id: 10 } }, data: 'verifyjoin' })
   const menu = sent.at(-1)
   assert.equal(menu.method, 'sendPhoto')
   assert.match(menu.params.photo, /image2url|catbox/)
@@ -82,6 +85,7 @@ test('buy flow: proof, approve provisions once (idempotent)', async () => {
   const { bot, db, sent } = harness()
   await bot.init()
   await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'lang:en' })
+  await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'verifyjoin' })
   await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'plan:monthly' })
   assert.match(sent.at(-1).params.text, /server name/)
   await bot.handleMessage(msg(20, 'My Cool Server'))
@@ -131,6 +135,7 @@ test('get ID sends largest profile photo', async () => {
   const { bot, sent } = harness()
   await bot.init()
   await bot.handleCallback({ id: 'c', from: { id: 30, first_name: 'Zed', username: 'zed' }, message: { chat: { id: 30 } }, data: 'lang:en' })
+  await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'verifyjoin' })
   await bot.handleMessage(msg(30, '/id'))
   const photo = sent.find((s) => s.method === 'sendPhoto' && s.params.photo === 'big')
   assert.ok(photo)
@@ -141,6 +146,7 @@ test('music sends both audio and video; chatbot toggle replies', async () => {
   const { bot, sent } = harness()
   await bot.init()
   await bot.handleCallback({ id: 'c', from: { id: 40, first_name: 'M' }, message: { chat: { id: 40 } }, data: 'lang:en' })
+  await bot.handleCallback({ id: 'c', from: { id: 40, first_name: 'M' }, message: { chat: { id: 40 } }, data: 'verifyjoin' })
   await bot.handleMessage(msg(40, '/music shape of you'))
   assert.ok(sent.some((s) => s.method === 'sendAudio'))
   assert.ok(sent.some((s) => s.method === 'sendVideo'))

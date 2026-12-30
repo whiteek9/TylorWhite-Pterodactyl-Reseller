@@ -81,6 +81,23 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     for (let i = 0; i < LANGUAGES.length; i += 3) rows.push(LANGUAGES.slice(i, i + 3).map((l) => btn(l.name, `lang:${l.code}`)))
     return kb(rows)
   }
+  const GROUP_LINK = process.env.FORCE_GROUP_LINK || 'https://t.me/+qz0zjuKFTkA0ZjRk'
+  const CHANNEL_LINK = process.env.FORCE_CHANNEL_LINK || 'https://t.me/whiteinc2026'
+  const CHANNEL_ID = process.env.FORCE_CHANNEL_ID || '@whiteinc2026'
+  const GROUP_ID = process.env.FORCE_GROUP_ID || ''
+  async function askJoin(chatId, u) {
+    return send(chatId, '🔐 <b>One last step!</b>\n\nJoin our group and follow our channel first, then tap ✅ Verify:', { reply_markup: { inline_keyboard: [
+      [{ text: '👥 Join Group', url: GROUP_LINK }],
+      [{ text: '📢 Follow Channel', url: CHANNEL_LINK }],
+      [{ text: '✅ I Joined — Verify', callback_data: 'verifyjoin' }]
+    ] } })
+  }
+  async function checkJoined(u) {
+    const okStatus = (m) => ['member', 'administrator', 'creator'].includes(m?.status)
+    try { if (!okStatus(await tg.call('getChatMember', { chat_id: CHANNEL_ID, user_id: Number(u.id) }))) return false } catch { return false }
+    if (GROUP_ID) { try { if (!okStatus(await tg.call('getChatMember', { chat_id: GROUP_ID, user_id: Number(u.id) }))) return false } catch { return false } }
+    return true
+  }
   async function askLanguage(chatId, u) {
     return send(chatId, `🌐 ${t(langOf(u), 'chooseLanguage')}`, languageKeyboard())
   }
@@ -384,10 +401,15 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     const data = String(cb.data || '')
     if (data.startsWith('lang:')) {
       const code = data.slice(5)
-      if (isLanguage(code)) { u.lang = code; db.save(); return sendMenu(chatId, u) }
+      if (isLanguage(code)) { u.lang = code; db.save(); if (!u.joinedVerified && !isAdmin(u.id)) return askJoin(chatId, u); return sendMenu(chatId, u) }
       return
     }
     if (!u.lang && !isAdmin(u.id)) return askLanguage(chatId, u)
+    if (data === 'verifyjoin') {
+      if (await checkJoined(u)) { u.joinedVerified = true; db.save(); await send(chatId, '✅ Verified! Welcome 🎉'); return sendMenu(chatId, u) }
+      return askJoin(chatId, u)
+    }
+    if (!u.joinedVerified && !isAdmin(u.id)) return askJoin(chatId, u)
     if (data === 'menu') return sendMenu(chatId, u)
     if (data === 'premcreate') {
       if (!isPremium(u.id)) return send(chatId, '⭐ Premium only. Ask an owner to add you.')
@@ -520,6 +542,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     }
 
     if (!u.lang && msg.chat.type === 'private') return askLanguage(chatId, u)
+    if (!u.joinedVerified && !isAdmin(u.id) && msg.chat.type === 'private' && !text.startsWith('/id')) return askJoin(chatId, u)
 
     const state = pending.get(u.id)
     if (state && msg.chat.type === 'private' && !text.startsWith('/')) {
