@@ -19,7 +19,7 @@ function parseIds(value) {
   return [...new Set(String(value || '').split(/[,\s]+/).map((x) => x.trim()).filter((x) => /^\d+$/.test(x)))]
 }
 function envConfig() {
-  const adminIds = parseIds(process.env.ADMIN_IDS)
+  const adminIds = parseIds([process.env.OWNER_ID, process.env.ADMIN_IDS].filter(Boolean).join(','))
   return {
     telegramToken: String(process.env.TELEGRAM_BOT_TOKEN || '').trim(),
     ownerId: adminIds[0] || '',
@@ -70,7 +70,7 @@ async function ensureConfig({ ask = prompt } = {}) {
     console.log('\n👑 TylorWhite Pterodactyl reseller — first-time setup')
     cfg.telegramToken = await ask('Enter your Telegram bot token (from @BotFather): ')
   }
-  if (!cfg.ownerId) cfg.ownerId = await ask('Enter your admin Telegram ID (use @userinfobot if unsure): ')
+  if (!cfg.ownerId) cfg.ownerId = await ask('Enter the OWNER Telegram ID (your own ID; use @userinfobot or the bot Get ID button if unsure): ')
   if (!cfg.panelUrl) cfg.panelUrl = (await ask('Pterodactyl panel URL (blank = https://panel.sparta28-panel.boxd.sh): ')).replace(/\/+$/, '')
   if (cfg.panelUrl && !cfg.panelApiKey) cfg.panelApiKey = await ask('Pterodactyl Application API key (Admin > Application API): ')
   if (cfg.panelUrl && !cfg.eggId) cfg.eggId = Number(await ask('Egg ID to deploy (blank = 1): ')) || 1
@@ -79,7 +79,7 @@ async function ensureConfig({ ask = prompt } = {}) {
   if (!cfg.paymentInfo) cfg.paymentInfo = await ask('Payment info shown to buyers (M-Pesa/PayPal/crypto, blank to set later): ')
   cfg.adminIds = parseIds([cfg.ownerId, ...(cfg.adminIds || [])].join(','))
   if (!/^\d+:[\w-]{20,}$/.test(cfg.telegramToken || '')) missing.push('valid TELEGRAM_BOT_TOKEN')
-  if (!/^\d+$/.test(cfg.ownerId || '')) missing.push('admin Telegram ID')
+  if (!/^\d+$/.test(cfg.ownerId || '')) missing.push('owner Telegram ID')
   if (missing.length) throw new Error(`Setup incomplete: missing ${missing.join(' and ')}. Set env vars or run in an interactive console to be prompted.`)
   // Persist only what we collected (env stays authoritative on later runs).
   saveFileConfig({ ...fileCfg, ...cfg })

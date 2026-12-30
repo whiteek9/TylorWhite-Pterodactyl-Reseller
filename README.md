@@ -17,8 +17,8 @@ Telegram bot that sells and automatically provisions Pterodactyl panel servers.
 1. Create the bot with @BotFather and copy the token. Get your Telegram ID from @userinfobot.
 2. In your panel: Admin → Application API → create an API key (read/write users + servers).
 3. Import `egg-tylorwhite-pterodactyl-reseller.json` (Admin → Nests → Import Egg), create a server with that egg (Node.js 20), upload this zip's contents into the server files and unzip.
-4. Start the server. **First run prompts in the console** for: Telegram bot token → admin Telegram ID → panel URL → Application API key → egg/nest/location IDs → payment info. Answers are saved privately in `data/config.json`.
-   - Alternatively set env vars in the server Startup tab: `TELEGRAM_BOT_TOKEN`, `ADMIN_IDS`, `PTERODACTYL_URL`, `PTERODACTYL_API_KEY`, `PAYMENT_INFO` (see `.env.example`).
+4. Start the server. **First run prompts in the console** for: Telegram bot token → owner Telegram ID → panel URL → Application API key → egg/nest/location IDs → payment info. Answers are saved privately in `data/config.json`.
+   - Alternatively set env vars in the server Startup tab: `TELEGRAM_BOT_TOKEN`, `OWNER_ID`, `PTERODACTYL_URL`, `PTERODACTYL_API_KEY`, `PAYMENT_INFO` (see `.env.example`).
 5. Message your bot `/start`, pick a language, then use 👑 Admin → ⚙️ Setup any time to change panel/payment settings.
 
 > The egg/nest/location IDs must exist on your panel and the egg must have a working docker image/startup. Defaults are 1/1/1 — change them in setup if your panel differs. Plan resources default Monthly 2GB RAM/5GB disk/100% CPU, Lifetime 4GB/10GB/200% (env: `MONTHLY_RAM` etc.).

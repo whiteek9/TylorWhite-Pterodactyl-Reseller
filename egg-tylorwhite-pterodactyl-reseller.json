@@ -39,9 +39,9 @@
     },
     {
       "default_value": "",
-      "description": "Comma-separated. First ID is the owner.",
-      "env_variable": "ADMIN_IDS",
-      "name": "Admin Telegram IDs",
+      "description": "Your own Telegram ID \u2014 the bot owner. Admins are added later inside the bot.",
+      "env_variable": "OWNER_ID",
+      "name": "Owner Telegram ID",
       "rules": "nullable|string|max:200",
       "user_editable": true,
       "user_viewable": true
