@@ -20,6 +20,7 @@ function harness() {
   let serverSeq = 0
   const tg = {
     call: async (method, params) => {
+      if (params?.text && params.text.length > 4096) throw new Error('Bad Request: message is too long')
       sent.push({ method, params })
       if (method === 'getMe') return { id: 99, username: 'TylorWhiteResellerBot' }
       if (method === 'getChatMember') return { status: 'member' }
@@ -33,7 +34,9 @@ function harness() {
     validate: async () => ({ ok: true }),
     ensureUser: async ({ telegramId }) => ({ user: { id: 7, username: `tg${telegramId}`, email: `tg${telegramId}@tylorwhite.local` }, password: 'secret-pass', created: true }),
     createServer: async ({ name }) => ({ id: ++serverSeq, identifier: `abc${serverSeq}`, name }),
-    suspend: async () => {}, unsuspend: async () => {}
+    suspend: async () => {}, unsuspend: async () => {},
+    listUsers: async () => Array.from({ length: 200 }, (_, i) => ({ id: i + 1, username: 'paneluser' + i, email: `user${i}@example.com`, root_admin: i === 0, external_id: i < 3 ? String(1000 + i) : null, relationships: { servers: { data: [{}] } } })),
+    listServers: async () => []
   }
   const bot = createBot({ tg, db, cfg, panel, music: { getSong: async () => ({ track: { title: 'Song', artist: 'Artist', url: 'https://youtu.be/x' }, audio: { buffer: Buffer.alloc(10), mime: 'audio/mpeg' }, video: { buffer: Buffer.alloc(10) } }) }, chatbot: { askChatbot: async () => ({ answer: 'hello from bot' }) } })
   return { bot, db, cfg, sent }
@@ -189,4 +192,44 @@ test('claim free server: any size, max 5, days remaining, expiry', async () => {
   db.data.users['60'].claimCount = 5
   await bot.handleMessage(msg(60, '/claim'))
   assert.match(sent.at(-1).params.text, /maximum reached/)
+})
+
+test('admin Users and All Users buttons/commands chunk long lists, guard missing fields', async () => {
+  const { bot, db, sent } = harness()
+  await bot.init()
+  for (let i = 0; i < 200; i++) db.data.users[String(1000 + i)] = { id: String(1000 + i), firstName: 'User ' + i + ' ' + 'x'.repeat(30), username: 'u' + i, lang: 'en', joinedVerified: i % 2 === 0 }
+  delete db.data.banned // legacy bug field must not be required
+  db.data.bans = { 9999: { reason: 'spam' } }
+  const cb = (data) => bot.handleCallback({ id: 'c', from: { id: 1, first_name: 'Owner' }, message: { chat: { id: 1 } }, data })
+  let before = sent.length
+  await cb('admin:users')
+  let msgs = sent.slice(before).filter((x) => x.method === 'sendMessage')
+  assert.ok(msgs.length > 1, 'users chunked')
+  assert.ok(msgs.every((x) => x.params.text.length < 3500))
+  assert.match(msgs[0].params.text, /Total ever accessed: <b>20[01]<\/b>/)
+  assert.match(msgs[0].params.text, /Banned: 1/)
+  before = sent.length
+  await cb('admin:allusers')
+  msgs = sent.slice(before).filter((x) => x.method === 'sendMessage')
+  assert.ok(msgs.length > 1, 'allusers chunked')
+  assert.ok(msgs.every((x) => x.params.text.length < 3500))
+  assert.match(msgs[0].params.text, /All Users in panel \(200\)/)
+  assert.ok(msgs.some((x) => /paneluser199/.test(x.params.text)))
+  await bot.handleMessage(msg(1, '/users'))
+  assert.match(sent.at(-1).params.text, /Part \d+\/\d+|Users/)
+  await bot.handleMessage(msg(1, '/allusers'))
+  assert.ok(sent.at(-1).params.text.length < 3500)
+})
+
+test('panel listUsers paginates application API', async () => {
+  const { createPanel } = require('../src/lib/pterodactyl')
+  const calls = []
+  const panel = createPanel({ panelUrl: 'https://panel.example.com', panelApiKey: 'k' }, { fetchImpl: async (url) => {
+    calls.push(url)
+    const page = Number(new URL(url).searchParams.get('page'))
+    return { ok: true, json: async () => ({ data: [{ attributes: { id: page, username: 'u' + page } }], meta: { pagination: { total_pages: 2 } } }) }
+  } })
+  const users = await panel.listUsers()
+  assert.equal(users.length, 2)
+  assert.match(calls[0], /\/users\?per_page=100&page=1&include=servers/)
 })

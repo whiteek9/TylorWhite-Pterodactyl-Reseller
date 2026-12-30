@@ -26,7 +26,12 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   const rate = new Map()
   let me = null
 
-  db.data.premiums ||= []; db.data.owners ||= []
+  db.data ||= {}
+  db.data.users = (db.data.users && typeof db.data.users === 'object' && !Array.isArray(db.data.users)) ? db.data.users : {}
+  for (const k of ['admins', 'premiums', 'owners']) if (!Array.isArray(db.data[k])) db.data[k] = []
+  for (const k of ['bans', 'orders', 'servers', 'settings']) if (!db.data[k] || typeof db.data[k] !== 'object' || Array.isArray(db.data[k])) db.data[k] = {}
+  db.data.counters ||= { order: 0, server: 0 }
+  db.data.counters.order ||= 0; db.data.counters.server ||= 0
   const isOwner = (id) => String(id) === String(cfg.ownerId) || db.data.owners.includes(String(id))
   const isAdmin = (id) => isOwner(id) || db.data.admins.includes(String(id)) || (cfg.adminIds || []).includes(String(id))
   const isPremium = (id) => isAdmin(id) || db.data.premiums.includes(String(id))
@@ -51,6 +56,22 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     return hits.length > 12
   }
   const send = (chatId, text, extra = {}) => tg.call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...extra })
+  async function sendChunked(chatId, header, lines, extra = {}) {
+    const MAX = 3400
+    const chunks = []
+    let cur = header
+    for (const line of lines) {
+      const piece = String(line).slice(0, MAX - 100)
+      if (cur.length + piece.length + 2 > MAX) { chunks.push(cur); cur = piece } else cur += (cur ? '\n\n' : '') + piece
+    }
+    if (cur || !chunks.length) chunks.push(cur || header)
+    let last
+    for (let i = 0; i < chunks.length; i++) {
+      const text = chunks.length > 1 ? `${chunks[i]}\n\n<i>Part ${i + 1}/${chunks.length}</i>` : chunks[i]
+      last = await send(chatId, text, i === chunks.length - 1 ? extra : {})
+    }
+    return last
+  }
   const kb = (rows) => ({ reply_markup: { inline_keyboard: rows } })
   const btn = (text, data) => ({ text, callback_data: data })
 
@@ -364,8 +385,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     if (action === 'botservers') {
       const list = Object.values(db.data.servers)
       if (!list.length) return send(chatId, '🖥 No servers created through the bot yet.')
-      const lines = list.map((x, i) => `${i + 1}. <b>${esc(x.name)}</b> (${esc(x.identifier || '')})\n   👤 User <code>${esc(x.telegramId)}</code> · ${PLANS[x.planId].name} · ${esc(x.status)}\n   📅 ${String(x.createdAt).slice(0, 10)} · Expires: ${x.expiresAt ? String(x.expiresAt).slice(0, 10) : 'never'}`)
-      return send(chatId, `🖥 <b>Servers created through the bot (${list.length})</b>\n<i>Manual panel servers are not listed.</i>\n\n${lines.join('\n\n')}`)
+      const lines = list.map((x, i) => `${i + 1}. <b>${esc(x.name)}</b> (${esc(x.identifier || '')})\n   👤 User <code>${esc(x.telegramId)}</code> · ${PLANS[x.planId]?.name || esc(x.planId || 'plan')} · ${esc(x.status || '-')}\n   📅 ${String(x.createdAt).slice(0, 10)} · Expires: ${x.expiresAt ? String(x.expiresAt).slice(0, 10) : 'never'}`)
+      return sendChunked(chatId, `🖥 <b>Servers created through the bot (${list.length})</b>\n<i>Manual panel servers are not listed.</i>`, lines)
     }
     if (action === 'allservers') {
       try {
@@ -379,27 +400,30 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
           const owner = x.relationships?.user?.attributes?.username || x.user
           return `${i + 1}. <b>${esc(x.name)}</b> (${esc(x.identifier || '')}) ${botIds.has(x.id) ? '🤖' : '✋'}\n   👤 ${esc(owner)} · RAM ${mem} · Disk ${disk} · CPU ${lim.cpu || '∞'}%${x.suspended ? ' · ⏸ suspended' : ''}`
         })
-        return send(chatId, `🌐 <b>All Servers in panel (${list.length})</b>\n🤖 = created by bot · ✋ = manual\n\n${lines.join('\n\n')}`)
+        return sendChunked(chatId, `🌐 <b>All Servers in panel (${list.length})</b>\n🤖 = created by bot · ✋ = manual`, lines)
       } catch (e) { return send(chatId, `❌ Could not list panel servers: ${esc(e.message)}`) }
     }
     if (action === 'users') {
-      const list = Object.values(db.data.users)
-      const verified = list.filter((x) => x.joinedVerified).length
-      const banned = db.data.banned.length
-      const recent = list.slice(-15).reverse().map((x) => `👤 ${esc(x.firstName || 'User')} (@${esc(x.username || '-')}) <code>${x.id}</code>${x.joinedVerified ? ' ✅' : ''}`)
-      return send(chatId, `👥 <b>Users</b>\n\n📊 Total ever accessed: <b>${list.length}</b>\n✅ Verified joined: ${verified}\n⭐ Premium: ${db.data.premiums.length} · 👑 Owners: ${db.data.owners.length + 1} · 🛡 Admins: ${db.data.admins.length}\n🚫 Banned: ${banned}\n🖥 Bot servers: ${Object.keys(db.data.servers).length}\n\n<b>Recent users:</b>\n${recent.join('\n') || 'None yet.'}`)
+      try {
+        const list = Object.values(db.data.users || {}).filter(Boolean)
+        const verified = list.filter((x) => x.joinedVerified).length
+        const banned = Object.keys(db.data.bans || {}).length
+        const lines = [...list].reverse().map((x) => `👤 ${esc(x.firstName || 'User')} (@${esc(x.username || '-')}) <code>${esc(x.id || '')}</code>${x.joinedVerified ? ' ✅' : ''}`)
+        const header = `👥 <b>Users</b>\n\n📊 Total ever accessed: <b>${list.length}</b>\n✅ Verified joined: ${verified}\n⭐ Premium: ${(db.data.premiums || []).length} · 👑 Owners: ${(db.data.owners || []).length + 1} · 🛡 Admins: ${(db.data.admins || []).length}\n🚫 Banned: ${banned}\n🖥 Bot servers: ${Object.keys(db.data.servers || {}).length}\n\n<b>Users (newest first):</b>`
+        return await sendChunked(chatId, header, lines.length ? lines : ['None yet.'])
+      } catch (e) { console.error('[admin:users]', e); return send(chatId, `❌ Could not list users: ${esc(e.message)}`).catch(() => {}) }
     }
     if (action === 'allusers') {
       try {
-        const users = await panel.listUsers()
+        const users = (await panel.listUsers()) || []
         const botTg = new Set(Object.keys(db.data.users).map(String))
         const lines = users.map((pu, i) => {
           const srv = pu.relationships?.servers?.data?.length ?? '?'
           const tg = pu.external_id ? String(pu.external_id) : ''
           return `${i + 1}. 👤 <b>${esc(pu.username)}</b> (#${pu.id})${pu.root_admin ? ' 👑 root' : ''}\n   ${esc(pu.email || '')} · ${srv} server(s)${tg ? ` · TG <code>${tg}</code>${botTg.has(tg) ? ' 🤖' : ''}` : ' · ✋ manual'}`
         })
-        return send(chatId, `👥 <b>All Users in panel (${users.length})</b>\n🤖 = from bot · ✋ = manual\n\n${lines.join('\n\n') || 'None.'}`)
-      } catch (e) { return send(chatId, `❌ Could not list panel users: ${esc(e.message)}`) }
+        return sendChunked(chatId, `👥 <b>All Users in panel (${users.length})</b>\n🤖 = from bot · ✋ = manual`, lines.length ? lines : ['None.'])
+      } catch (e) { console.error('[admin:allusers]', e); return send(chatId, `❌ Could not list panel users: ${esc(e.message)}`).catch(() => {}) }
     }
     if (action === 'addprem' || action === 'addowner') {
       if (!isOwner(u.id)) return send(chatId, 'Only an owner can add premium/owners.')
@@ -558,7 +582,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     if (data === 'admin' || data.startsWith('admin:')) {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
       if (data === 'admin') return send(chatId, '👑 <b>Admin panel</b>', adminKeyboard(u))
-      return handleAdminAction(chatId, u, data.slice(6))
+      try { return await handleAdminAction(chatId, u, data.slice(6)) } catch (e) { console.error('[admin callback]', data, e); return send(chatId, `❌ Admin action failed: ${esc(e.message)}`).catch(() => {}) }
     }
     if (data.startsWith('approve:') || data.startsWith('reject:')) {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')

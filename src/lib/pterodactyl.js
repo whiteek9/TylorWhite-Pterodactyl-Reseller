@@ -79,12 +79,28 @@ function createPanel(cfg, { fetchImpl = globalThis.fetch } = {}) {
     return data.attributes
   }
   async function listServers() {
-    const data = await api('GET', '/servers?per_page=100&include=user,node,allocations')
-    return (data.data || []).map((x) => x.attributes)
+    const out = []
+    for (let page = 1; page <= 20; page++) {
+      const data = await api('GET', `/servers?per_page=100&page=${page}&include=user,node,allocations`)
+      out.push(...(data.data || []).map((x) => x.attributes))
+      const pg = data?.meta?.pagination
+      if (!pg || page >= (pg.total_pages || 1)) break
+    }
+    return out
+  }
+  async function listUsers() {
+    const out = []
+    for (let page = 1; page <= 20; page++) {
+      const data = await api('GET', `/users?per_page=100&page=${page}&include=servers`)
+      out.push(...(data.data || []).map((x) => x.attributes || x))
+      const pg = data?.meta?.pagination
+      if (!pg || page >= (pg.total_pages || 1)) break
+    }
+    return out
   }
   const suspend = (id) => api('POST', `/servers/${id}/suspend`)
   const unsuspend = (id) => api('POST', `/servers/${id}/unsuspend`)
   const deleteServer = (id) => api('DELETE', `/servers/${id}`)
-  return { configured, validate, ensureUser, createServer, listServers, suspend, unsuspend, deleteServer, base }
+  return { configured, validate, ensureUser, createServer, listServers, listUsers, suspend, unsuspend, deleteServer, base }
 }
 module.exports = { createPanel }
