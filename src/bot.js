@@ -307,7 +307,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn('🗑️ Delete Server', 'admin:deleteserver')],
       [btn('⭐ Add Premium', 'admin:addprem'), btn('👑 Add Owner', 'admin:addowner')],
       [btn('🖥 Bot Servers', 'admin:botservers'), btn('🌐 All Servers', 'admin:allservers')],
-        [btn('👥 All Users', 'admin:allusers')],
+        [btn('👥 All Users', 'admin:allusers'), btn('👥 Users', 'admin:users')],
       [btn(t(langOf(u), 'back'), 'menu')]
     ])
   }
@@ -347,6 +347,13 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         })
         return send(chatId, `🌐 <b>All Servers in panel (${list.length})</b>\n🤖 = created by bot · ✋ = manual\n\n${lines.join('\n\n')}`)
       } catch (e) { return send(chatId, `❌ Could not list panel servers: ${esc(e.message)}`) }
+    }
+    if (action === 'users') {
+      const list = Object.values(db.data.users)
+      const verified = list.filter((x) => x.joinedVerified).length
+      const banned = db.data.banned.length
+      const recent = list.slice(-15).reverse().map((x) => `👤 ${esc(x.firstName || 'User')} (@${esc(x.username || '-')}) <code>${x.id}</code>${x.joinedVerified ? ' ✅' : ''}`)
+      return send(chatId, `👥 <b>Users</b>\n\n📊 Total ever accessed: <b>${list.length}</b>\n✅ Verified joined: ${verified}\n⭐ Premium: ${db.data.premiums.length} · 👑 Owners: ${db.data.owners.length + 1} · 🛡 Admins: ${db.data.admins.length}\n🚫 Banned: ${banned}\n🖥 Bot servers: ${Object.keys(db.data.servers).length}\n\n<b>Recent users:</b>\n${recent.join('\n') || 'None yet.'}`)
     }
     if (action === 'allusers') {
       try {
@@ -581,6 +588,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       return handleAdminAction(chatId, u, 'setup')
     }
     if (cmd === '/allservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'allservers') }
+    if (cmd === '/users') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'users') }
     if (cmd === '/allusers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'allusers') }
     if (cmd === '/botservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'botservers') }
     if (cmd === '/admin') {
