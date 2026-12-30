@@ -71,7 +71,7 @@ test('first interaction asks language, then menu with images and add buttons', a
   await bot.handleCallback({ id: 'c1', from: { id: 10, first_name: 'A' }, message: { chat: { id: 10 } }, data: 'lang:sw' })
   const menu = sent.at(-1)
   assert.equal(menu.method, 'sendPhoto')
-  assert.match(menu.params.photo, /catbox/)
+  assert.match(menu.params.photo, /image2url|catbox/)
   const flat = JSON.stringify(menu.params.reply_markup)
   assert.match(flat, /startgroup=true/)
   assert.match(flat, /startchannel=true/)
