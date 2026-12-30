@@ -2,7 +2,7 @@
 const crypto = require('crypto')
 const { esc } = require('./lib/telegram')
 const { t, LANGUAGES, isLanguage } = require('./lib/i18n')
-const { PLANS, expiryFor, isExpired, expiringSoon } = require('./lib/plans')
+const { PLANS, expiryFor, isExpired, expiringSoon, CLAIM_OFFER_END, CLAIM_MAX, daysRemaining } = require('./lib/plans')
 const { getSong } = require('./lib/music')
 const waCheck = require('./lib/wa-check')
 const { askChatbot } = require('./lib/chatbot')
@@ -40,6 +40,9 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     return u
   }
   const langOf = (u) => u.lang || 'en'
+  const claimCount = (id) => Math.max(Number(db.data.users[String(id)]?.claimCount || 0), Object.values(db.data.servers).filter((x) => String(x.telegramId) === String(id) && x.planId === 'claim').length)
+  const claimDaysLeft = () => daysRemaining(CLAIM_OFFER_END)
+  const claimOpen = () => Date.now() <= new Date(CLAIM_OFFER_END).getTime()
   function rateLimited(id) {
     const now = Date.now()
     const hits = (rate.get(id) || []).filter((x) => now - x < 10000)
@@ -55,6 +58,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     const l = langOf(u)
     const rows = [
       [btn(t(l, 'buy'), 'buy'), btn(t(l, 'myServers'), 'myservers')],
+      [btn(`🎁 Claim Free Server (${claimCount(u.id)}/${CLAIM_MAX} · ${claimDaysLeft()}d left)`, 'claim')],
       [btn(t(l, 'music'), 'music'), btn('🎬 Recent Movies/TV', 'recent')],
       [btn(t(l, 'getId'), 'getid')],
       [btn(t(l, 'chatbot') + (u.chatbot ? ' ✅' : ''), 'chatbot'), btn('📖 See Manual', 'manual:0')],
@@ -69,7 +73,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   }
   async function sendMenu(chatId, u) {
     const l = langOf(u)
-    const caption = `👑 <b>${BOT_NAME}</b>\n${t(l, 'welcome')}, ${esc(u.firstName || 'friend')}!\n\n${t(l, 'menuText')}\n\n💰 Monthly <b>$1.50/month</b> · Lifetime <b>$10</b>\n<i>Owner: Tylor White</i>`
+    const caption = `👑 <b>${BOT_NAME}</b>\n${t(l, 'welcome')}, ${esc(u.firstName || 'friend')}!\n\n${t(l, 'menuText')}\n\n💰 Monthly <b>$1.50/month</b> · Lifetime <b>$10</b>\n🎁 <b>FREE CLAIM:</b> up to ${CLAIM_MAX} servers, any size — ${claimDaysLeft()} days left (ends 30 Jan 2027)\n<i>Owner: Tylor White</i>`
     const start = (u.menuIndex || 0) % MENU_IMAGES.length
     u.menuIndex = (u.menuIndex || 0) + 1
     db.saveSoon()
@@ -118,7 +122,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   }
 
   // ---------- provisioning ----------
-  async function provision({ telegramId, planId, orderId = null, resources = null, issuedBy = null, serverName = null, customPassword = null }) {
+  async function provision({ telegramId, planId, orderId = null, resources = null, issuedBy = null, serverName = null, customPassword = null, expiresAt = null }) {
     if (orderId) {
       const order = db.data.orders[orderId]
       if (!order) throw new Error('Order not found')
@@ -131,15 +135,17 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       const buyer = db.data.users[String(telegramId)] || { id: String(telegramId), firstName: 'Customer', username: '' }
       const ord = orderId ? db.data.orders[orderId] : null
       const { user: panelUser, password, created } = await panel.ensureUser({ telegramId, firstName: buyer.firstName, username: buyer.username, customPassword: customPassword || ord?.customPassword || null })
-      const server = await panel.createServer({ userId: panelUser.id, name: serverName || ord?.serverName || `${PLANS[planId].name}-${telegramId}`, planId, resources })
+      const res = resources || ord?.resources || null
+      const server = await panel.createServer({ userId: panelUser.id, name: serverName || ord?.serverName || `${PLANS[planId].name}-${telegramId}`, planId, resources: res })
       const id = `srv${++db.data.counters.server}`
       const record = {
         id, telegramId: String(telegramId), planId, orderId, issuedBy,
         panelServerId: server.id, identifier: server.identifier, name: server.name,
         panelUsername: panelUser.username, panelEmail: panelUser.email,
-        status: 'active', createdAt: new Date().toISOString(), expiresAt: expiryFor(planId), warnedAt: null
+        status: 'active', createdAt: new Date().toISOString(), expiresAt: expiresAt || ord?.expiresAt || expiryFor(planId), resources: res, warnedAt: null
       }
       db.data.servers[id] = record
+      if (planId === 'claim' && db.data.users[String(telegramId)]) db.data.users[String(telegramId)].claimCount = claimCount(telegramId)
       if (orderId) { db.data.orders[orderId].status = 'approved'; db.data.orders[orderId].serverId = id; delete db.data.orders[orderId].customPassword }
       db.save()
       const lines = [
@@ -151,6 +157,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         `📦 Plan: ${PLANS[planId].name}`,
         `⏰ Expires: ${record.expiresAt ? new Date(record.expiresAt).toUTCString() : 'Never (lifetime)'}`
       ]
+      if (planId === 'claim') lines.push(`🎁 <b>Free claim ${claimCount(telegramId)}/${CLAIM_MAX}</b> — <b>${daysRemaining(record.expiresAt)} days remaining</b> until offer ends (30 Jan 2027).`)
+      if (res) lines.push(`📐 Size: RAM ${res.memory || '∞'} MB · Disk ${res.disk || '∞'} MB · CPU ${res.cpu || '∞'}%`)
       try { await send(telegramId, lines.join('\n')) } catch {}
       return record
     } catch (error) {
@@ -164,12 +172,12 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       try {
         if (expiringSoon(server) && !server.warnedAt) {
           server.warnedAt = new Date().toISOString(); db.saveSoon()
-          await send(server.telegramId, `⚠️ Your Monthly panel <b>${esc(server.name)}</b> expires on ${new Date(server.expiresAt).toUTCString()}. Renew for $1.50 to keep it.`, kb([[btn('🔄 Renew', `renew:${server.id}`)]])).catch(() => {})
+          await send(server.telegramId, `⚠️ Your ${server.planId === 'claim' ? 'free claimed' : 'Monthly'} panel <b>${esc(server.name)}</b> expires on ${new Date(server.expiresAt).toUTCString()} (${daysRemaining(server.expiresAt)} days remaining).${server.planId === 'claim' ? ' Buy a plan to keep it after the offer.' : ' Renew for $1.50 to keep it.'}`, server.planId === 'claim' ? kb([[btn('🛒 Buy Panel', 'buy')]]) : kb([[btn('🔄 Renew', `renew:${server.id}`)]])).catch(() => {})
         }
         if (isExpired(server)) {
           await panel.suspend(server.panelServerId)
           server.status = 'suspended'; db.save()
-          await send(server.telegramId, `⏸ Your Monthly panel <b>${esc(server.name)}</b> expired and was suspended. Renew for $1.50 to restore it.`).catch(() => {})
+          await send(server.telegramId, `⏸ Your ${server.planId === 'claim' ? 'free claimed' : 'Monthly'} panel <b>${esc(server.name)}</b> expired and was suspended.${server.planId === 'claim' ? ' The free offer has ended — buy a plan to restore.' : ' Renew for $1.50 to restore it.'}`).catch(() => {})
           await notifyAdmins(`⏸ Server ${esc(server.name)} (user ${server.telegramId}) expired and was suspended.`)
         }
       } catch (e) { console.error('[expiry]', server.id, e.message) }
@@ -177,6 +185,29 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   }
 
   // ---------- flows ----------
+
+  async function startClaim(chatId, u) {
+    const count = claimCount(u.id)
+    if (!claimOpen()) return send(chatId, '🎁 The free claim offer ended on <b>30 Jan 2027</b>. Buy Monthly $1.50 or Lifetime $10 instead.', kb([[btn('🛒 Buy Panel', 'buy')]]))
+    if (count >= CLAIM_MAX) return send(chatId, `🎁 You have claimed <b>${count}/${CLAIM_MAX}</b> free servers — maximum reached. ⏳ ${claimDaysLeft()} days remaining on the offer.`, kb([[btn('🖥 My Servers', 'myservers')]]))
+    const orderId = `ord${++db.data.counters.order}`
+    db.data.orders[orderId] = { id: orderId, telegramId: u.id, planId: 'claim', amountUsd: 0, status: 'claim', expiresAt: new Date(CLAIM_OFFER_END).toISOString(), createdAt: new Date().toISOString() }
+    db.save(); pending.set(u.id, { action: 'serverName', orderId, claim: true })
+    return send(chatId, `🎁 <b>Claim Free Server</b> (${count}/${CLAIM_MAX} claimed)\n⏳ <b>${claimDaysLeft()} days remaining</b> — offer ends 30 Jan 2027. Claimed server runs until then, any size you desire.\n\n🖥 What should your <b>server name</b> be? Send a name, or <code>auto</code>:`)
+  }
+  async function submitClaimSize(chatId, u, text) {
+    const state = pending.get(u.id); const order = db.data.orders[state.orderId]
+    if (!order) { pending.delete(u.id); return send(chatId, 'Claim expired, tap 🎁 Claim again.') }
+    if (!claimOpen()) { pending.delete(u.id); return send(chatId, '🎁 The free claim offer has ended (30 Jan 2027).') }
+    if (claimCount(u.id) >= CLAIM_MAX) { pending.delete(u.id); return send(chatId, `🎁 Maximum ${CLAIM_MAX} free servers reached.`) }
+    const parts = String(text || '').trim().split(/\s+/).map(Number)
+    if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n) || n < 0)) return send(chatId, '⚠️ Send 3 whole numbers: <code>RAM DISK CPU</code> e.g. <code>2048 10240 200</code> (0 = unlimited):')
+    const [memory, disk, cpu] = parts
+    order.resources = { memory, disk, cpu }; db.save(); pending.delete(u.id)
+    await send(chatId, `🎁 Creating your free server — RAM ${memory || '∞'} MB · Disk ${disk || '∞'} MB · CPU ${cpu || '∞'}% …`)
+    try { await provision({ telegramId: u.id, planId: 'claim', orderId: order.id }); return }
+    catch (e) { order.status = 'claim'; db.save(); pending.set(u.id, { action: 'claimSize', orderId: order.id }); return send(chatId, `❌ Create failed: ${esc(e.message)}\nTry a different size: <code>RAM DISK CPU</code>`) }
+  }
   async function startBuy(chatId, u) {
     const l = langOf(u)
     return send(chatId, `🛒 <b>${t(l, 'plans')}</b>\n\n📅 <b>Monthly — $1.50/month</b>\n♾️ <b>Lifetime — $10 once</b>`, kb([
@@ -212,6 +243,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       order.customPassword = pw
     }
     db.save(); pending.delete(u.id)
+    if (order.status === 'claim') { pending.set(u.id, { action: 'claimSize', orderId: order.id }); return send(chatId, '📐 Choose your <b>server size</b> — any size you desire!\nSend: <code>RAM DISK CPU</code>\n• RAM/Disk in MB, CPU in % (100 = 1 core)\n• <code>0</code> = unlimited\nExamples: <code>1024 5120 100</code> · <code>4096 20480 200</code> · <code>0 0 0</code> unlimited') }
     if (order.status === 'premium') {
       await send(chatId, '⭐ Creating your premium server…')
       try { await provision({ telegramId: u.id, planId: 'lifetime', orderId: order.id }); return }
@@ -262,8 +294,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     const mine = Object.values(db.data.servers).filter((s) => s.telegramId === u.id)
     if (!mine.length) return send(chatId, t(langOf(u), 'noServers'), kb([[btn(t(langOf(u), 'buy'), 'buy')]]))
     for (const s of mine) {
-      const rows = s.planId === 'monthly' ? [[btn(t(langOf(u), 'renew'), `renew:${s.id}`)]] : []
-      await send(chatId, `🖥 <b>${esc(s.name)}</b>\n📦 ${PLANS[s.planId].name} · ${esc(s.status)}\n⏰ ${t(langOf(u), 'expires')}: ${s.expiresAt ? new Date(s.expiresAt).toUTCString() : t(langOf(u), 'never')}\n🌐 ${esc(cfg.panelUrl || '')}`, kb(rows))
+      const rows = s.planId === 'monthly' ? [[btn(t(langOf(u), 'renew'), `renew:${s.id}`)]] : s.planId === 'claim' ? [[btn('🛒 Buy to keep it', 'buy')]] : []
+      await send(chatId, `🖥 <b>${esc(s.name)}</b>\n📦 ${PLANS[s.planId].name} · ${esc(s.status)}\n⏰ ${t(langOf(u), 'expires')}: ${s.expiresAt ? `${new Date(s.expiresAt).toUTCString()} (${daysRemaining(s.expiresAt)} days remaining)` : t(langOf(u), 'never')}${s.resources ? `\n📐 RAM ${s.resources.memory || '∞'} MB · Disk ${s.resources.disk || '∞'} MB · CPU ${s.resources.cpu || '∞'}%` : ''}\n🌐 ${esc(cfg.panelUrl || '')}`, kb(rows))
     }
   }
   async function getId(chatId, from, u) {
@@ -476,6 +508,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       db.save(); pending.set(u.id, { action: 'serverName', orderId, premium: true })
       return send(chatId, '⭐ <b>Premium server</b> — free lifetime\n\n🖥 What should your <b>server name</b> be? Send a name, or <code>auto</code>:')
     }
+    if (data === 'claim') return startClaim(chatId, u)
     if (data === 'buy') return startBuy(chatId, u)
     if (data.startsWith('pay:')) { const [, oid, method] = data.split(':'); return choosePayment(chatId, u, oid, method) }
     if (data.startsWith('plan:')) return choosePlan(chatId, u, data.slice(5))
@@ -520,7 +553,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       u.chatbot = !u.chatbot; db.save()
       return send(chatId, u.chatbot ? t(langOf(u), 'chatAsk') : t(langOf(u), 'chatOff'))
     }
-    if (data === 'help') return send(chatId, `❓ <b>Help</b>\n/start menu · /buy plans · /myservers · /music song · /id · /language\nPlans: Monthly $1.50 · Lifetime $10\nAdmins approve payments, then your panel is created automatically.`, kb([[btn(t(langOf(u), 'back'), 'menu')]]))
+    if (data === 'help') return send(chatId, `❓ <b>Help</b>\n/start menu · /claim free server · /buy plans · /myservers · /music song · /id · /language\nPlans: Monthly $1.50 · Lifetime $10\nAdmins approve payments, then your panel is created automatically.`, kb([[btn(t(langOf(u), 'back'), 'menu')]]))
     if (data.startsWith('delserver:')) { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return deleteServerRecord(chatId, u, data.slice(10)) }
     if (data === 'admin' || data.startsWith('admin:')) {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
@@ -624,6 +657,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         const proof = msg.photo ? `photo:${msg.photo[msg.photo.length - 1].file_id} ${text}` : text
         if (proof) return submitProof(msg, u, proof)
       }
+      if (state.action === 'claimSize') return submitClaimSize(chatId, u, text)
       if (state.action === 'serverName') return submitServerName(chatId, u, text)
       if (state.action === 'panelPassword') return submitPanelPassword(chatId, u, text)
       if (state.action === 'mpesaNumber') return submitMpesaNumber(chatId, u, text)
@@ -656,6 +690,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     switch (cmd) {
       case '/start': case '/menu': return sendMenu(chatId, u)
       case '/buy': return startBuy(chatId, u)
+      case '/claim': return startClaim(chatId, u)
       case '/myservers': return myServers(chatId, u)
       case '/id': case '/getid': return getId(chatId, from, u)
       case '/language': return askLanguage(chatId, u)
@@ -688,7 +723,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     me = await tg.call('getMe')
     await tg.call('deleteWebhook', { drop_pending_updates: false }).catch(() => {})
     await tg.call('setMyCommands', { commands: [
-      { command: 'start', description: 'Open menu' }, { command: 'buy', description: 'Buy a panel' },
+      { command: 'start', description: 'Open menu' }, { command: 'buy', description: 'Buy a panel' }, { command: 'claim', description: 'Claim free server (max 5)' },
       { command: 'myservers', description: 'My servers' }, { command: 'music', description: 'Get a song audio+video' },
       { command: 'id', description: 'Get my ID' }, { command: 'language', description: 'Change language' },
       { command: 'chatbot', description: 'Toggle chatbot' }, { command: 'admin', description: 'Admin panel' }

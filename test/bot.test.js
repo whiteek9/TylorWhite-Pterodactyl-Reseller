@@ -161,3 +161,32 @@ test('music parsing helpers and chatbot fallback', async () => {
   const r = await askChatbot('hello', { env: {}, fetchImpl: async () => { throw new Error('down') } })
   assert.equal(r.provider, 'fallback')
 })
+
+test('claim free server: any size, max 5, days remaining, expiry', async () => {
+  const { CLAIM_OFFER_END, CLAIM_MAX, daysRemaining } = require('../src/lib/plans')
+  assert.equal(CLAIM_MAX, 5)
+  assert.ok(daysRemaining(CLAIM_OFFER_END, new Date('2026-12-30T12:00:00+03:00').getTime()) >= 31)
+  const { bot, db, sent } = harness()
+  await bot.init()
+  await bot.handleCallback({ id: 'c', from: { id: 60, first_name: 'Claimer' }, message: { chat: { id: 60 } }, data: 'lang:en' })
+  await bot.handleCallback({ id: 'c', from: { id: 60, first_name: 'Claimer' }, message: { chat: { id: 60 } }, data: 'claim' })
+  assert.match(sent.at(-1).params.text, /0\/5 claimed/)
+  assert.match(sent.at(-1).params.text, /days remaining/)
+  await bot.handleMessage(msg(60, 'Free Box'))
+  await bot.handleMessage(msg(60, 'claimpass123'))
+  assert.match(sent.at(-1).params.text, /any size/)
+  await bot.handleMessage(msg(60, 'big please'))
+  assert.match(sent.at(-1).params.text, /3 whole numbers/)
+  await bot.handleMessage(msg(60, '0 0 0'))
+  const srv = Object.values(db.data.servers)[0]
+  assert.equal(srv.planId, 'claim')
+  assert.deepEqual(srv.resources, { memory: 0, disk: 0, cpu: 0 })
+  assert.equal(srv.expiresAt, new Date(CLAIM_OFFER_END).toISOString())
+  assert.ok(sent.some((x) => /Free claim 1\/5/.test(x.params?.text || '') && /days remaining/.test(x.params.text)))
+  await bot.handleMessage(msg(60, '/myservers'))
+  assert.match(sent.at(-1).params.text, /days remaining/)
+  // max reached
+  db.data.users['60'].claimCount = 5
+  await bot.handleMessage(msg(60, '/claim'))
+  assert.match(sent.at(-1).params.text, /maximum reached/)
+})

@@ -8,6 +8,7 @@ Telegram bot that sells and automatically provisions Pterodactyl panel servers.
 - Buy flow: plan → payment instructions → buyer sends proof → admins Approve/Reject → panel user + server created automatically, login delivered privately
 - Admin issue-at-will, add/delete admins (owner only), ban/unban with reason, broadcast, pending orders
 - Monthly expiry: warn 3 days before, suspend on expiry, renew restores; lifetime never expires
+- 🎁 Claim Free Server: up to 5 free servers per user, any size (RAM/disk/CPU, 0=unlimited), offer ends 30 Jan 2027, days remaining shown
 - My Servers, Get ID (with profile photo), Add to Group / Add to Channel buttons
 - Music: send a song name, bot sends audio + video (provider chain with preview fallback)
 - Chatbot: OpenAI-compatible key if set, else free provider, else friendly fallback
@@ -29,7 +30,7 @@ npm start   # Node 18+, no dependencies to install
 ```
 
 ## Commands
-Users: `/start` `/buy` `/myservers` `/music <song>` `/id` `/language` `/chatbot`
+Users: `/start` `/claim` `/buy` `/myservers` `/music <song>` `/id` `/language` `/chatbot`
 Admins: `/admin` `/issue <id> monthly|lifetime [ram disk cpu]` `/ban <id> [reason]` `/unban <id>`
 Owner: `/addadmin <id>` `/deladmin <id>` `/setup`
 

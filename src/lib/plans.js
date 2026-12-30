@@ -1,7 +1,14 @@
 'use strict'
 const PLANS = {
   monthly: { id: 'monthly', name: 'Monthly', priceUsd: 1.5, days: 30 },
-  lifetime: { id: 'lifetime', name: 'Lifetime', priceUsd: 10, days: null }
+  lifetime: { id: 'lifetime', name: 'Lifetime', priceUsd: 10, days: null },
+  claim: { id: 'claim', name: 'Free Claim', priceUsd: 0, days: null }
+}
+const CLAIM_OFFER_END = '2027-01-30T23:59:59+03:00' // one month from 2026-12-30, Africa/Nairobi
+const CLAIM_MAX = 5
+function daysRemaining(expiresAt, now = Date.now()) {
+  if (!expiresAt) return null
+  return Math.max(0, Math.ceil((new Date(expiresAt).getTime() - now) / 86400000))
 }
 function planResources(planId, cfg = {}) {
   const p = cfg.plans?.[planId] || {}
@@ -21,4 +28,4 @@ function expiringSoon(server, now = Date.now(), withinDays = 3) {
   const left = new Date(server.expiresAt).getTime() - now
   return left > 0 && left <= withinDays * 86400000
 }
-module.exports = { PLANS, planResources, expiryFor, isExpired, expiringSoon }
+module.exports = { PLANS, planResources, expiryFor, isExpired, expiringSoon, CLAIM_OFFER_END, CLAIM_MAX, daysRemaining }
