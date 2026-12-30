@@ -347,6 +347,18 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         return send(chatId, `🌐 <b>All Servers in panel (${list.length})</b>\n🤖 = created by bot · ✋ = manual\n\n${lines.join('\n\n')}`)
       } catch (e) { return send(chatId, `❌ Could not list panel servers: ${esc(e.message)}`) }
     }
+    if (action === 'allusers') {
+      try {
+        const users = await panel.listUsers()
+        const botTg = new Set(Object.keys(db.data.users).map(String))
+        const lines = users.map((pu, i) => {
+          const srv = pu.relationships?.servers?.data?.length ?? '?'
+          const tg = pu.external_id ? String(pu.external_id) : ''
+          return `${i + 1}. 👤 <b>${esc(pu.username)}</b> (#${pu.id})${pu.root_admin ? ' 👑 root' : ''}\n   ${esc(pu.email || '')} · ${srv} server(s)${tg ? ` · TG <code>${tg}</code>${botTg.has(tg) ? ' 🤖' : ''}` : ' · ✋ manual'}`
+        })
+        return send(chatId, `👥 <b>All Users in panel (${users.length})</b>\n🤖 = from bot · ✋ = manual\n\n${lines.join('\n\n') || 'None.'}`)
+      } catch (e) { return send(chatId, `❌ Could not list panel users: ${esc(e.message)}`) }
+    }
     if (action === 'addprem' || action === 'addowner') {
       if (!isOwner(u.id)) return send(chatId, 'Only an owner can add premium/owners.')
       pending.set(u.id, { action })
@@ -567,6 +579,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       return handleAdminAction(chatId, u, 'setup')
     }
     if (cmd === '/allservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'allservers') }
+    if (cmd === '/allusers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'allusers') }
     if (cmd === '/botservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'botservers') }
     if (cmd === '/admin') {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')
