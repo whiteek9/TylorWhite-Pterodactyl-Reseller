@@ -5,6 +5,7 @@ const { t, LANGUAGES, isLanguage } = require('./lib/i18n')
 const { PLANS, expiryFor, isExpired, expiringSoon } = require('./lib/plans')
 const { getSong } = require('./lib/music')
 const { askChatbot } = require('./lib/chatbot')
+const moviesLib = require('./lib/movies')
 const { saveFileConfig, mask } = require('./lib/config')
 
 const MENU_IMAGES = [
@@ -50,7 +51,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     const l = langOf(u)
     const rows = [
       [btn(t(l, 'buy'), 'buy'), btn(t(l, 'myServers'), 'myservers')],
-      [btn(t(l, 'music'), 'music'), btn(t(l, 'getId'), 'getid')],
+      [btn(t(l, 'music'), 'music'), btn('🎬 Recent Movies/TV', 'recent')],
+      [btn(t(l, 'getId'), 'getid')],
       [btn(t(l, 'chatbot') + (u.chatbot ? ' ✅' : ''), 'chatbot'), btn(t(l, 'language'), 'language')],
       [{ text: t(l, 'addGroup'), url: `https://t.me/${me?.username || ''}?startgroup=true` }, { text: t(l, 'addChannel'), url: `https://t.me/${me?.username || ''}?startchannel=true` }],
       [btn(t(l, 'help'), 'help')]
@@ -380,6 +382,22 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     if (data === 'myservers') return myServers(chatId, u)
     if (data === 'getid') return getId(chatId, from, u)
     if (data === 'language') return askLanguage(chatId, u)
+    if (data === 'recent') return send(chatId, '🎬 <b>Recent releases</b>\n\nWhat do you want to check?', kb([
+      [btn('🎥 Movies', 'recent:movie'), btn('📺 TV Shows', 'recent:tv')],
+      [btn('🍿 Series', 'recent:series')],
+      [btn(t(langOf(u), 'back'), 'menu')]
+    ]))
+    if (data.startsWith('recent:')) {
+      const kind = data.slice(7)
+      const label = { movie: '🎥 Latest Movies', tv: '📺 TV Shows Today', series: '🍿 Recent Series' }[kind] || '🎬 Recent'
+      await send(chatId, `${label} — loading…`)
+      try {
+        const items = await moviesLib.recent(kind, 10)
+        if (!items.length) return send(chatId, 'Nothing found right now, try again later.')
+        const lines = items.map((x, i) => `${i + 1}. <b>${esc(x.title)}</b>${x.year ? ` (${x.year})` : ''}${x.genre ? ` · ${esc(x.genre)}` : ''}${x.extra ? ` · ${esc(x.extra)}` : ''}${x.link ? `\n   ${esc(x.link)}` : ''}`)
+        return send(chatId, `${label}\n\n${lines.join('\n')}`, kb([[btn('🎥 Movies', 'recent:movie'), btn('📺 TV', 'recent:tv'), btn('🍿 Series', 'recent:series')], [btn(t(langOf(u), 'back'), 'menu')]]))
+      } catch (e) { return send(chatId, `❌ Could not load recent ${kind}: ${esc(e.message)}`) }
+    }
     if (data === 'music') { pending.set(u.id, { action: 'music' }); return send(chatId, `🎵 ${t(langOf(u), 'askSong')}`) }
     if (data === 'chatbot') {
       u.chatbot = !u.chatbot; db.save()
