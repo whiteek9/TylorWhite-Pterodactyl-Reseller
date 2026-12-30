@@ -4,6 +4,7 @@ const { esc } = require('./lib/telegram')
 const { t, LANGUAGES, isLanguage } = require('./lib/i18n')
 const { PLANS, expiryFor, isExpired, expiringSoon } = require('./lib/plans')
 const { getSong } = require('./lib/music')
+const waCheck = require('./lib/wa-check')
 const { askChatbot } = require('./lib/chatbot')
 const moviesLib = require('./lib/movies')
 const { saveFileConfig, mask } = require('./lib/config')
@@ -57,6 +58,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn(t(l, 'music'), 'music'), btn('🎬 Recent Movies/TV', 'recent')],
       [btn(t(l, 'getId'), 'getid')],
       [btn(t(l, 'chatbot') + (u.chatbot ? ' ✅' : ''), 'chatbot'), btn('📖 See Manual', 'manual:0')],
+      [btn('✅ Check WhatsApp Number', 'wacheck')],
       [btn(t(l, 'language'), 'language')],
       [{ text: t(l, 'addGroup'), url: `https://t.me/${me?.username || ''}?startgroup=true` }, { text: t(l, 'addChannel'), url: `https://t.me/${me?.username || ''}?startchannel=true` }],
       [btn(t(l, 'help'), 'help')]
@@ -430,6 +432,20 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     ['📖 <b>Manual 5/6 — WhatsApp/Telegram bots</b>', 'WhatsApp: start server, watch console for pairing code/QR, enter in WhatsApp → Linked devices. Keep session folder safe; deleting it = pair again.\nTelegram: put bot token in config/.env, restart, check console for polling/online. Only ONE server per token, else 409 conflict.\nIf bot silent: check console errors, restart, check RAM/disk not full.'],
     ['📖 <b>Manual 6/6 — Renew, expiry & help</b>', 'Monthly: bot warns 3 days before expiry, suspends on expiry. Renew in 🖥 My Servers → Renew, pay, admin approves, server restored. Lifetime never expires.\nRules: no spam/abuse/mining, respect RAM/disk limits, backups are your responsibility.\nStuck? Screenshot console error + send to admin. Include server name + what you did.']
   ]
+
+  async function runWaCheck(chatId, number) {
+    await send(chatId, '⏳ Checking WhatsApp number…')
+    try {
+      const r = await waCheck.checkNumber(number)
+      const n = `+${r.digits}`
+      if (r.status === 'running') return send(chatId, `✅ <b>${n}</b>\n🟢 <b>RUNNING</b> — on WhatsApp and active.${r.about ? `\n📝 About: ${esc(r.about)}` : ''}`)
+      if (r.status === 'likely-banned') return send(chatId, `🚫 <b>${n}</b>\n🔴 <b>LIKELY BANNED</b> — registered but profile/devices gone (ban signature).`)
+      if (r.status === 'not-on-whatsapp') return send(chatId, `❌ <b>${n}</b>\n⚪ <b>NOT ON WHATSAPP</b> — no account (or fully banned/removed).`)
+      if (r.status === 'no-session' || r.status === 'offline') return send(chatId, '⚠️ Checker not paired yet. Owner: send <code>/pairchecker +2547XXXXXXXX</code> with a spare WhatsApp number to activate checking.')
+      if (r.status === 'invalid') return send(chatId, '⚠️ Invalid number. Use country code, e.g. +254712345678')
+      return send(chatId, `❌ Check failed: ${esc(r.error || r.status)}`)
+    } catch (e) { return send(chatId, `❌ Check failed: ${esc(e.message)}`) }
+  }
   async function handleCallback(cb) {
     const from = cb.from
     const u = user(from)
@@ -498,6 +514,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       rows.push([btn(t(langOf(u), 'back'), 'menu')])
       return send(chatId, `${title}\n\n${body}`, kb(rows))
     }
+    if (data === 'wacheck') { pending.set(u.id, { action: 'wacheck' }); return send(chatId, '✅ <b>Check WhatsApp Number</b>\n\nSend the number with country code, e.g. <code>+254712345678</code>') }
     if (data === 'music') { pending.set(u.id, { action: 'music' }); return send(chatId, `🎵 ${t(langOf(u), 'askSong')}`) }
     if (data === 'chatbot') {
       u.chatbot = !u.chatbot; db.save()
@@ -588,6 +605,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       return handleAdminAction(chatId, u, 'setup')
     }
     if (cmd === '/allservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'allservers') }
+    if (cmd === '/checkwa' || cmd === '/checkwhatsapp') { const num = text.split(/\s+/)[1]; if (!num) { pending.set(u.id, { action: 'wacheck' }); return send(chatId, '✅ Send the WhatsApp number with country code, e.g. +254712345678') } return runWaCheck(chatId, num) }
+    if (cmd === '/pairchecker') { if (!isOwner(u.id)) return send(chatId, 'Owner only.'); const num = text.split(/\s+/)[1]; if (!num) return send(chatId, 'Usage: /pairchecker +2547XXXXXXXX (spare number)'); await send(chatId, '⏳ Requesting pairing code…'); try { const code = await waCheck.pairChecker(num); return send(chatId, code ? `🔗 Pairing code for checker <b>${esc(num)}</b>: <code>${esc(code)}</code>\nWhatsApp → Linked devices → Link with phone number → enter code.` : '✅ Checker already paired/connected.') } catch (e) { return send(chatId, `❌ Pairing failed: ${esc(e.message)}`) } }
     if (cmd === '/users') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'users') }
     if (cmd === '/allusers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'allusers') }
     if (cmd === '/botservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'botservers') }
@@ -608,6 +627,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       if (state.action === 'serverName') return submitServerName(chatId, u, text)
       if (state.action === 'panelPassword') return submitPanelPassword(chatId, u, text)
       if (state.action === 'mpesaNumber') return submitMpesaNumber(chatId, u, text)
+      if (state.action === 'wacheck') { pending.delete(u.id); return runWaCheck(chatId, text) }
       if (state.action === 'music') { pending.delete(u.id); return handleMusic(chatId, u, text) }
       if ((state.action === 'addprem' || state.action === 'addowner') && isOwner(u.id)) {
         pending.delete(u.id); const tid = text.trim()
