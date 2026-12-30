@@ -70,8 +70,7 @@ test('first interaction asks language, then menu with images and add buttons', a
   await bot.handleMessage(msg(10, '/start'))
   assert.match(sent.at(-1).params.text, /language/i)
   await bot.handleCallback({ id: 'c1', from: { id: 10, first_name: 'A' }, message: { chat: { id: 10 } }, data: 'lang:sw' })
-  assert.match(sent.at(-1).params.text, /Join our group/)
-  await bot.handleCallback({ id: 'c2', from: { id: 10, first_name: 'A' }, message: { chat: { id: 10 } }, data: 'verifyjoin' })
+  // already a channel member -> gate auto-skips straight to menu
   const menu = sent.at(-1)
   assert.equal(menu.method, 'sendPhoto')
   assert.match(menu.params.photo, /image2url|catbox/)
