@@ -83,7 +83,12 @@ test('buy flow: proof, approve provisions once (idempotent)', async () => {
   await bot.init()
   await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'lang:en' })
   await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'plan:monthly' })
-  assert.match(sent.at(-1).params.text, /M-Pesa/)
+  assert.match(sent.at(-1).params.text, /Choose payment method/)
+  await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'pay:ord1:mpesa' })
+  assert.match(sent.at(-1).params.text, /Enter your M-Pesa phone number/)
+  await bot.handleMessage(msg(20, '0712345678'))
+  assert.match(sent.at(-1).params.text, /KES 195/)
+  assert.match(sent.at(-1).params.text, /0703247129/)
   await bot.handleMessage(msg(20, 'paid, code ABC123'))
   const order = Object.values(db.data.orders)[0]
   assert.equal(order.status, 'pending')

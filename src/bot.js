@@ -153,10 +153,34 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     if (!plan) return
     const orderId = `ord${++db.data.counters.order}`
     db.data.orders[orderId] = { id: orderId, telegramId: u.id, planId, amountUsd: plan.priceUsd, status: 'awaiting_proof', renewServerId, createdAt: new Date().toISOString() }
-    pending.set(u.id, { action: 'proof', orderId })
     db.save()
-    const pay = cfg.paymentInfo || db.data.settings.paymentInfo || '⚠️ Payment info not set yet — contact an admin.'
-    return send(chatId, `🧾 <b>Order ${orderId}</b> — ${plan.name} <b>$${plan.priceUsd.toFixed(2)}</b>\n\n💳 <b>Pay here:</b>\n${esc(pay)}\n\n${t(langOf(u), 'sendProof')}`)
+    return send(chatId, `🧾 <b>Order ${orderId}</b> — ${plan.name} <b>$${plan.priceUsd.toFixed(2)}</b>\n\nChoose payment method:`, kb([
+      [btn('📱 M-Pesa', `pay:${orderId}:mpesa`), btn('💳 PayPal', `pay:${orderId}:paypal`)],
+      [btn(t(langOf(u), 'back'), 'menu')]
+    ]))
+  }
+  async function choosePayment(chatId, u, orderId, method) {
+    const order = db.data.orders[orderId]
+    if (!order || order.telegramId !== u.id) return
+    order.method = method; db.save()
+    if (method === 'mpesa') {
+      pending.set(u.id, { action: 'mpesaNumber', orderId })
+      return send(chatId, '📱 <b>M-Pesa payment</b>\n\nEnter your M-Pesa phone number (e.g. 0712345678):')
+    }
+    pending.set(u.id, { action: 'proof', orderId })
+    const pay = cfg.paymentInfo || db.data.settings.paymentInfo || 'PayPal: ask admin'
+    return send(chatId, `💳 <b>PayPal</b> — $${order.amountUsd.toFixed(2)}\n${esc(pay)}\n\n${t(langOf(u), 'sendProof')}`)
+  }
+  async function submitMpesaNumber(chatId, u, text) {
+    const state = pending.get(u.id)
+    const order = db.data.orders[state.orderId]
+    const num = String(text || '').replace(/[\s-]/g, '').replace(/^\+?254/, '0')
+    if (!/^0[17]\d{8}$/.test(num)) return send(chatId, '⚠️ That does not look like a Kenyan M-Pesa number. Enter it like 0712345678:')
+    const rate = Number(process.env.USD_KES_RATE || cfg.usdKesRate || 130)
+    const kes = Math.ceil(order.amountUsd * rate)
+    order.mpesaNumber = num; order.amountKes = kes; db.save()
+    pending.set(u.id, { action: 'proof', orderId: order.id })
+    return send(chatId, `📱 <b>Pay with M-Pesa</b>\n\n1️⃣ Go to M-Pesa → Send Money\n2️⃣ Number: <b>0703247129</b>\n3️⃣ Amount: <b>KES ${kes}</b> (${PLANS[order.planId].name} $${order.amountUsd.toFixed(2)})\n4️⃣ Enter your M-Pesa PIN\n\n✅ After paying, send the <b>M-Pesa confirmation code</b> (e.g. QK12ABC345) or a screenshot here. Your panel is created once an admin confirms.`)
   }
   async function submitProof(msg, u, proofText) {
     const state = pending.get(u.id)
@@ -168,7 +192,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     pending.delete(u.id)
     db.save()
     await send(msg.chat.id, t(langOf(u), 'proofReceived'))
-    const text = `🧾 <b>New payment proof</b>\nOrder: ${order.id}\nUser: ${esc(u.firstName)} (@${esc(u.username || '-')}) ID <code>${u.id}</code>\nPlan: ${PLANS[order.planId].name} $${order.amountUsd.toFixed(2)}\nProof: ${esc(proofText)}`
+    const text = `🧾 <b>New payment proof</b>\nOrder: ${order.id}\nUser: ${esc(u.firstName)} (@${esc(u.username || '-')}) ID <code>${u.id}</code>\nPlan: ${PLANS[order.planId].name} $${order.amountUsd.toFixed(2)}${order.amountKes ? ` (KES ${order.amountKes})` : ''}\nMethod: ${esc(order.method || '-')}${order.mpesaNumber ? ` · M-Pesa ${esc(order.mpesaNumber)}` : ''}\nProof: ${esc(proofText)}`
     await notifyAdmins(text, kb([[btn('✅ Approve', `approve:${order.id}`), btn('❌ Reject', `reject:${order.id}`)]]))
     return true
   }
@@ -287,6 +311,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     if (!u.lang && !isAdmin(u.id)) return askLanguage(chatId, u)
     if (data === 'menu') return sendMenu(chatId, u)
     if (data === 'buy') return startBuy(chatId, u)
+    if (data.startsWith('pay:')) { const [, oid, method] = data.split(':'); return choosePayment(chatId, u, oid, method) }
     if (data.startsWith('plan:')) return choosePlan(chatId, u, data.slice(5))
     if (data.startsWith('renew:')) {
       const s = db.data.servers[data.slice(6)]
@@ -394,6 +419,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         const proof = msg.photo ? `photo:${msg.photo[msg.photo.length - 1].file_id} ${text}` : text
         if (proof) return submitProof(msg, u, proof)
       }
+      if (state.action === 'mpesaNumber') return submitMpesaNumber(chatId, u, text)
       if (state.action === 'music') { pending.delete(u.id); return handleMusic(chatId, u, text) }
       if (state.action === 'issue' && isAdmin(u.id)) {
         pending.delete(u.id)
