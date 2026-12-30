@@ -277,7 +277,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn('⚙️ Setup Panel/Payment', 'admin:setup'), btn('📣 Broadcast', 'admin:broadcast')],
       [btn('🗑️ Delete Server', 'admin:deleteserver')],
       [btn('⭐ Add Premium', 'admin:addprem'), btn('👑 Add Owner', 'admin:addowner')],
-      [btn('🖥 Bot Servers', 'admin:botservers')],
+      [btn('🖥 Bot Servers', 'admin:botservers'), btn('🌐 All Servers', 'admin:allservers')],
       [btn(t(langOf(u), 'back'), 'menu')]
     ])
   }
@@ -302,6 +302,21 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       if (!list.length) return send(chatId, '🖥 No servers created through the bot yet.')
       const lines = list.map((x, i) => `${i + 1}. <b>${esc(x.name)}</b> (${esc(x.identifier || '')})\n   👤 User <code>${esc(x.telegramId)}</code> · ${PLANS[x.planId].name} · ${esc(x.status)}\n   📅 ${String(x.createdAt).slice(0, 10)} · Expires: ${x.expiresAt ? String(x.expiresAt).slice(0, 10) : 'never'}`)
       return send(chatId, `🖥 <b>Servers created through the bot (${list.length})</b>\n<i>Manual panel servers are not listed.</i>\n\n${lines.join('\n\n')}`)
+    }
+    if (action === 'allservers') {
+      try {
+        const list = await panel.listServers()
+        if (!list.length) return send(chatId, '🌐 No servers in the panel.')
+        const botIds = new Set(Object.values(db.data.servers).map((x) => x.panelServerId))
+        const lines = list.map((x, i) => {
+          const lim = x.limits || {}
+          const mem = lim.memory ? `${Math.round(lim.memory / 1024 * 10) / 10}GB` : '∞'
+          const disk = lim.disk ? `${Math.round(lim.disk / 1024 * 10) / 10}GB` : '∞'
+          const owner = x.relationships?.user?.attributes?.username || x.user
+          return `${i + 1}. <b>${esc(x.name)}</b> (${esc(x.identifier || '')}) ${botIds.has(x.id) ? '🤖' : '✋'}\n   👤 ${esc(owner)} · RAM ${mem} · Disk ${disk} · CPU ${lim.cpu || '∞'}%${x.suspended ? ' · ⏸ suspended' : ''}`
+        })
+        return send(chatId, `🌐 <b>All Servers in panel (${list.length})</b>\n🤖 = created by bot · ✋ = manual\n\n${lines.join('\n\n')}`)
+      } catch (e) { return send(chatId, `❌ Could not list panel servers: ${esc(e.message)}`) }
     }
     if (action === 'addprem' || action === 'addowner') {
       if (!isOwner(u.id)) return send(chatId, 'Only an owner can add premium/owners.')
@@ -494,6 +509,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       if (!isOwner(u.id)) return send(chatId, 'Only the owner can change setup.')
       return handleAdminAction(chatId, u, 'setup')
     }
+    if (cmd === '/allservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'allservers') }
     if (cmd === '/botservers') { if (!isAdmin(u.id)) return send(chatId, 'Admins only.'); return handleAdminAction(chatId, u, 'botservers') }
     if (cmd === '/admin') {
       if (!isAdmin(u.id)) return send(chatId, 'Admins only.')

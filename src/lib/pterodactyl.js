@@ -78,9 +78,13 @@ function createPanel(cfg, { fetchImpl = globalThis.fetch } = {}) {
     const data = await api('POST', '/servers', body)
     return data.attributes
   }
+  async function listServers() {
+    const data = await api('GET', '/servers?per_page=100&include=user,node,allocations')
+    return (data.data || []).map((x) => x.attributes)
+  }
   const suspend = (id) => api('POST', `/servers/${id}/suspend`)
   const unsuspend = (id) => api('POST', `/servers/${id}/unsuspend`)
   const deleteServer = (id) => api('DELETE', `/servers/${id}`)
-  return { configured, validate, ensureUser, createServer, suspend, unsuspend, deleteServer, base }
+  return { configured, validate, ensureUser, createServer, listServers, suspend, unsuspend, deleteServer, base }
 }
 module.exports = { createPanel }
