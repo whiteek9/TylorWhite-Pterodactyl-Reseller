@@ -87,7 +87,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   const GROUP_ID = process.env.FORCE_GROUP_ID || ''
   async function gateOrMenu(chatId, u) {
     if (u.joinedVerified || isAdmin(u.id)) return sendMenu(chatId, u)
-    if (await checkJoined(u)) { u.joinedVerified = true; db.save(); return sendMenu(chatId, u) }
+    const joined = await checkJoined(u)
+    if (joined) { u.joinedVerified = true; db.save(); return sendMenu(chatId, u) }
     return askJoin(chatId, u)
   }
   async function askJoin(chatId, u) {
@@ -99,7 +100,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   }
   async function checkJoined(u) {
     const okStatus = (m) => ['member', 'administrator', 'creator'].includes(m?.status)
-    try { if (!okStatus(await tg.call('getChatMember', { chat_id: CHANNEL_ID, user_id: Number(u.id) }))) return false } catch { return false }
+    try { if (!okStatus(await tg.call('getChatMember', { chat_id: CHANNEL_ID, user_id: Number(u.id) }))) return false }
+    catch (e) { console.error('[force-join] cannot check channel membership (is bot admin in channel?):', e.message); return null }
     if (GROUP_ID) { try { if (!okStatus(await tg.call('getChatMember', { chat_id: GROUP_ID, user_id: Number(u.id) }))) return false } catch { return false } }
     return true
   }
@@ -411,7 +413,10 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     }
     if (!u.lang && !isAdmin(u.id)) return askLanguage(chatId, u)
     if (data === 'verifyjoin') {
-      if (await checkJoined(u)) { u.joinedVerified = true; db.save(); await send(chatId, '✅ Verified! Welcome 🎉'); return sendMenu(chatId, u) }
+      const joined = await checkJoined(u)
+      if (joined) { u.joinedVerified = true; db.save(); await send(chatId, '✅ Verified! Welcome 🎉'); return sendMenu(chatId, u) }
+      if (joined === null) { u.joinedVerified = true; db.save(); await send(chatId, '✅ Welcome 🎉'); return sendMenu(chatId, u) }
+      await send(chatId, '⚠️ Not detected yet — join the group + follow the channel, then tap Verify again.')
       return askJoin(chatId, u)
     }
     if (!u.joinedVerified && !isAdmin(u.id)) return gateOrMenu(chatId, u)
