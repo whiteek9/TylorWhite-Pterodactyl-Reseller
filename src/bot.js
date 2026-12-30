@@ -56,7 +56,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       [btn(t(l, 'buy'), 'buy'), btn(t(l, 'myServers'), 'myservers')],
       [btn(t(l, 'music'), 'music'), btn('🎬 Recent Movies/TV', 'recent')],
       [btn(t(l, 'getId'), 'getid')],
-      [btn(t(l, 'chatbot') + (u.chatbot ? ' ✅' : ''), 'chatbot'), btn(t(l, 'language'), 'language')],
+      [btn(t(l, 'chatbot') + (u.chatbot ? ' ✅' : ''), 'chatbot'), btn('📖 See Manual', 'manual:0')],
+      [btn(t(l, 'language'), 'language')],
       [{ text: t(l, 'addGroup'), url: `https://t.me/${me?.username || ''}?startgroup=true` }, { text: t(l, 'addChannel'), url: `https://t.me/${me?.username || ''}?startchannel=true` }],
       [btn(t(l, 'help'), 'help')]
     ]
@@ -399,6 +400,15 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     return send(chatId, next[1])
   }
 
+
+  const MANUAL = [
+    ['📖 <b>Manual 1/6 — Getting your panel</b>', '1️⃣ Tap 🛒 Buy Panel, choose Monthly ($1.50) or Lifetime ($10).\n2️⃣ Enter your server name (or auto).\n3️⃣ Choose panel password (min 8) or auto.\n4️⃣ Pay M-Pesa (enter your number, send exact KES to 0703247129) or PayPal.\n5️⃣ Send confirmation code/screenshot.\n6️⃣ Admin approves → bot DMs your panel link, username + password. Save them!'],
+    ['📖 <b>Manual 2/6 — Login & console</b>', '1️⃣ Open panel link, login with username + password from bot.\n2️⃣ Tap your server name.\n3️⃣ Console tab = live logs + commands. Type commands at bottom, press Enter.\n4️⃣ Start = turn on, Restart = reboot, Stop = turn off, Kill = force stop if stuck.\n5️⃣ Wait for "running" / your bot online message before testing.'],
+    ['📖 <b>Manual 3/6 — Uploading files</b>', '1️⃣ Files tab → Upload → choose zip from phone/PC.\n2️⃣ Tap ⋮ on zip → Unarchive/Unzip.\n3️⃣ Make sure package.json is in root (not inside a folder). If inside folder, move files out.\n4️⃣ Edit files: tap file name → edit → Save.\n5️⃣ Delete old files before uploading new version to avoid conflicts.\n⚠️ Never share session/auth files or .env with anyone.'],
+    ['📖 <b>Manual 4/6 — Startup & settings</b>', '1️⃣ Startup tab shows start command (npm start).\n2️⃣ Your package.json must have "start" script, e.g. node index.js.\n3️⃣ Settings tab: rename server, reinstall (⚠️ reinstall wipes files), change password in Account settings.\n4️⃣ Databases/Backups tabs if your plan includes them: create backup before big changes.\n5️⃣ Network tab shows your IP:port allocation.'],
+    ['📖 <b>Manual 5/6 — WhatsApp/Telegram bots</b>', 'WhatsApp: start server, watch console for pairing code/QR, enter in WhatsApp → Linked devices. Keep session folder safe; deleting it = pair again.\nTelegram: put bot token in config/.env, restart, check console for polling/online. Only ONE server per token, else 409 conflict.\nIf bot silent: check console errors, restart, check RAM/disk not full.'],
+    ['📖 <b>Manual 6/6 — Renew, expiry & help</b>', 'Monthly: bot warns 3 days before expiry, suspends on expiry. Renew in 🖥 My Servers → Renew, pay, admin approves, server restored. Lifetime never expires.\nRules: no spam/abuse/mining, respect RAM/disk limits, backups are your responsibility.\nStuck? Screenshot console error + send to admin. Include server name + what you did.']
+  ]
   async function handleCallback(cb) {
     const from = cb.from
     const u = user(from)
@@ -454,6 +464,17 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         const lines = items.map((x, i) => `${i + 1}. <b>${esc(x.title)}</b>${x.year ? ` (${x.year})` : ''}${x.genre ? ` · ${esc(x.genre)}` : ''}${x.extra ? ` · ${esc(x.extra)}` : ''}${x.link ? `\n   ${esc(x.link)}` : ''}`)
         return send(chatId, `${label}\n\n${lines.join('\n')}`, kb([[btn('🎥 Movies', 'recent:movie'), btn('📺 TV', 'recent:tv'), btn('🍿 Series', 'recent:series')], [btn(t(langOf(u), 'back'), 'menu')]]))
       } catch (e) { return send(chatId, `❌ Could not load recent ${kind}: ${esc(e.message)}`) }
+    }
+    if (data.startsWith('manual:')) {
+      const page = Math.min(Math.max(Number(data.slice(7)) || 0, 0), MANUAL.length - 1)
+      const [title, body] = MANUAL[page]
+      const rows = []
+      const nav = []
+      if (page > 0) nav.push(btn('⬅️ Prev', `manual:${page - 1}`))
+      if (page < MANUAL.length - 1) nav.push(btn('Next ➡️', `manual:${page + 1}`))
+      if (nav.length) rows.push(nav)
+      rows.push([btn(t(langOf(u), 'back'), 'menu')])
+      return send(chatId, `${title}\n\n${body}`, kb(rows))
     }
     if (data === 'music') { pending.set(u.id, { action: 'music' }); return send(chatId, `🎵 ${t(langOf(u), 'askSong')}`) }
     if (data === 'chatbot') {
