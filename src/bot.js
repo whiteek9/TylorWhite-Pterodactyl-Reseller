@@ -9,6 +9,9 @@ const moviesLib = require('./lib/movies')
 const { saveFileConfig, mask } = require('./lib/config')
 
 const MENU_IMAGES = [
+  'https://www.image2url.com/r2/default/images/1798627993483-1ab12701-13c6-4de9-8986-1078f9cf70f6.jpeg',
+  'https://www.image2url.com/r2/default/images/1798628041001-98ff84e5-4159-464f-9b39-5abf856d3c45.jpeg',
+  'https://www.image2url.com/r2/default/images/1798628085807-a1e8829c-dc15-4d87-9a7c-e0b1de8c06a9.jpeg',
   'https://files.catbox.moe/mwhmtj.jpg',
   'https://files.catbox.moe/qzf6vw.jpeg',
   'https://files.catbox.moe/ep9vkw.jpeg',
