@@ -85,6 +85,11 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   const CHANNEL_LINK = process.env.FORCE_CHANNEL_LINK || 'https://t.me/whiteinc2026'
   const CHANNEL_ID = process.env.FORCE_CHANNEL_ID || '@whiteinc2026'
   const GROUP_ID = process.env.FORCE_GROUP_ID || ''
+  async function gateOrMenu(chatId, u) {
+    if (u.joinedVerified || isAdmin(u.id)) return sendMenu(chatId, u)
+    if (await checkJoined(u)) { u.joinedVerified = true; db.save(); return sendMenu(chatId, u) }
+    return askJoin(chatId, u)
+  }
   async function askJoin(chatId, u) {
     return send(chatId, '🔐 <b>One last step!</b>\n\nJoin our group and follow our channel first, then tap ✅ Verify:', { reply_markup: { inline_keyboard: [
       [{ text: '👥 Join Group', url: GROUP_LINK }],
@@ -401,7 +406,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     const data = String(cb.data || '')
     if (data.startsWith('lang:')) {
       const code = data.slice(5)
-      if (isLanguage(code)) { u.lang = code; db.save(); if (!u.joinedVerified && !isAdmin(u.id)) return askJoin(chatId, u); return sendMenu(chatId, u) }
+      if (isLanguage(code)) { u.lang = code; db.save(); return gateOrMenu(chatId, u) }
       return
     }
     if (!u.lang && !isAdmin(u.id)) return askLanguage(chatId, u)
@@ -409,7 +414,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
       if (await checkJoined(u)) { u.joinedVerified = true; db.save(); await send(chatId, '✅ Verified! Welcome 🎉'); return sendMenu(chatId, u) }
       return askJoin(chatId, u)
     }
-    if (!u.joinedVerified && !isAdmin(u.id)) return askJoin(chatId, u)
+    if (!u.joinedVerified && !isAdmin(u.id)) return gateOrMenu(chatId, u)
     if (data === 'menu') return sendMenu(chatId, u)
     if (data === 'premcreate') {
       if (!isPremium(u.id)) return send(chatId, '⭐ Premium only. Ask an owner to add you.')
@@ -542,7 +547,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     }
 
     if (!u.lang && msg.chat.type === 'private') return askLanguage(chatId, u)
-    if (!u.joinedVerified && !isAdmin(u.id) && msg.chat.type === 'private' && !text.startsWith('/id')) return askJoin(chatId, u)
+    if (!u.joinedVerified && !isAdmin(u.id) && msg.chat.type === 'private' && !text.startsWith('/id')) return gateOrMenu(chatId, u)
 
     const state = pending.get(u.id)
     if (state && msg.chat.type === 'private' && !text.startsWith('/')) {
