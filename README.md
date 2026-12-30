@@ -38,3 +38,6 @@ Owner: `/addadmin <id>` `/deladmin <id>` `/setup`
 - Keep `data/` backed up (config, users, orders, servers) and never share `data/config.json` — it holds your bot token and panel API key.
 - Music uses public provider APIs that can go down; add your own with `MUSIC_APIS`. Only download music you have the right to use.
 - Chatbot: set `OPENAI_API_KEY` (and optionally `OPENAI_API_URL`/`OPENAI_MODEL`) for best answers.
+
+
+Panel defaults for SPARTA-28: egg **15** (Sparta28 Node.js), location **1**, node **1**. Create a new Application API key with user/server permissions — the existing key has 0 granted permissions.

@@ -26,10 +26,10 @@ function envConfig() {
     adminIds,
     panelUrl: String(process.env.PTERODACTYL_URL || 'https://panel.sparta28-panel.boxd.sh').trim().replace(/\/+$/, ''),
     panelApiKey: String(process.env.PTERODACTYL_API_KEY || '').trim(),
-    nestId: Number(process.env.PTERO_NEST_ID || 0) || null,
-    eggId: Number(process.env.PTERO_EGG_ID || 0) || null,
-    locationId: Number(process.env.PTERO_LOCATION_ID || 0) || null,
-    nodeId: Number(process.env.PTERO_NODE_ID || 0) || null,
+    nestId: Number(process.env.PTERO_NEST_ID || 1) || 1,
+    eggId: Number(process.env.PTERO_EGG_ID || 15) || 15,
+    locationId: Number(process.env.PTERO_LOCATION_ID || 1) || 1,
+    nodeId: Number(process.env.PTERO_NODE_ID || 1) || 1,
     dockerImage: String(process.env.PTERO_DOCKER_IMAGE || '').trim(),
     startup: String(process.env.PTERO_STARTUP || '').trim(),
     paymentInfo: String(process.env.PAYMENT_INFO || '').trim(),
@@ -73,7 +73,7 @@ async function ensureConfig({ ask = prompt } = {}) {
   if (!cfg.ownerId) cfg.ownerId = await ask('Enter the OWNER Telegram ID (your own ID; use @userinfobot or the bot Get ID button if unsure): ')
   if (!cfg.panelUrl) cfg.panelUrl = (await ask('Pterodactyl panel URL (blank = https://panel.sparta28-panel.boxd.sh): ')).replace(/\/+$/, '')
   if (cfg.panelUrl && !cfg.panelApiKey) cfg.panelApiKey = await ask('Pterodactyl Application API key (Admin > Application API): ')
-  if (cfg.panelUrl && !cfg.eggId) cfg.eggId = Number(await ask('Egg ID to deploy (blank = 1): ')) || 1
+  if (cfg.panelUrl && !cfg.eggId) cfg.eggId = Number(await ask('Egg ID to deploy (blank = 15, Sparta28 Node.js egg): ')) || 15
   if (cfg.panelUrl && !cfg.nestId) cfg.nestId = Number(await ask('Nest ID (blank = 1): ')) || 1
   if (cfg.panelUrl && !cfg.locationId && !cfg.nodeId) cfg.locationId = Number(await ask('Location ID (blank = 1): ')) || 1
   if (!cfg.paymentInfo) cfg.paymentInfo = await ask('Payment info shown to buyers (M-Pesa/PayPal/crypto, blank to set later): ')
