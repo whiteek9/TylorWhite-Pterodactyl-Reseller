@@ -82,7 +82,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
   }
 
   // ---------- provisioning ----------
-  async function provision({ telegramId, planId, orderId = null, resources = null, issuedBy = null }) {
+  async function provision({ telegramId, planId, orderId = null, resources = null, issuedBy = null, serverName = null, customPassword = null }) {
     if (orderId) {
       const order = db.data.orders[orderId]
       if (!order) throw new Error('Order not found')
@@ -93,8 +93,9 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     }
     try {
       const buyer = db.data.users[String(telegramId)] || { id: String(telegramId), firstName: 'Customer', username: '' }
-      const { user: panelUser, password, created } = await panel.ensureUser({ telegramId, firstName: buyer.firstName, username: buyer.username })
-      const server = await panel.createServer({ userId: panelUser.id, name: `${PLANS[planId].name}-${telegramId}`, planId, resources })
+      const ord = orderId ? db.data.orders[orderId] : null
+      const { user: panelUser, password, created } = await panel.ensureUser({ telegramId, firstName: buyer.firstName, username: buyer.username, customPassword: customPassword || ord?.customPassword || null })
+      const server = await panel.createServer({ userId: panelUser.id, name: serverName || ord?.serverName || `${PLANS[planId].name}-${telegramId}`, planId, resources })
       const id = `srv${++db.data.counters.server}`
       const record = {
         id, telegramId: String(telegramId), planId, orderId, issuedBy,
@@ -103,7 +104,7 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         status: 'active', createdAt: new Date().toISOString(), expiresAt: expiryFor(planId), warnedAt: null
       }
       db.data.servers[id] = record
-      if (orderId) { db.data.orders[orderId].status = 'approved'; db.data.orders[orderId].serverId = id }
+      if (orderId) { db.data.orders[orderId].status = 'approved'; db.data.orders[orderId].serverId = id; delete db.data.orders[orderId].customPassword }
       db.save()
       const lines = [
         '🎉 <b>Your panel is ready!</b>', '',
@@ -154,9 +155,29 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
     const orderId = `ord${++db.data.counters.order}`
     db.data.orders[orderId] = { id: orderId, telegramId: u.id, planId, amountUsd: plan.priceUsd, status: 'awaiting_proof', renewServerId, createdAt: new Date().toISOString() }
     db.save()
-    return send(chatId, `🧾 <b>Order ${orderId}</b> — ${plan.name} <b>$${plan.priceUsd.toFixed(2)}</b>\n\nChoose payment method:`, kb([
-      [btn('📱 M-Pesa', `pay:${orderId}:mpesa`), btn('💳 PayPal', `pay:${orderId}:paypal`)],
-      [btn(t(langOf(u), 'back'), 'menu')]
+    pending.set(u.id, { action: 'serverName', orderId })
+    return send(chatId, `🧾 <b>Order ${orderId}</b> — ${plan.name} <b>$${plan.priceUsd.toFixed(2)}</b>\n\n🖥 What should your <b>server name</b> be?\nSend a name, or send <code>auto</code>:`)
+  }
+  async function submitServerName(chatId, u, text) {
+    const state = pending.get(u.id); const order = db.data.orders[state.orderId]
+    const name = String(text || '').trim()
+    if (name.toLowerCase() !== 'auto') {
+      if (name.length < 3 || name.length > 40) return send(chatId, '⚠️ Server name must be 3-40 characters. Send a name, or <code>auto</code>:')
+      order.serverName = name
+    }
+    db.save(); pending.set(u.id, { action: 'panelPassword', orderId: order.id })
+    return send(chatId, '🔑 Choose your <b>panel password</b> (min 8 characters), or send <code>auto</code> to generate one:')
+  }
+  async function submitPanelPassword(chatId, u, text) {
+    const state = pending.get(u.id); const order = db.data.orders[state.orderId]
+    const pw = String(text || '').trim()
+    if (pw.toLowerCase() !== 'auto') {
+      if (pw.length < 8) return send(chatId, '⚠️ Password must be at least 8 characters, or send <code>auto</code>:')
+      order.customPassword = pw
+    }
+    db.save(); pending.delete(u.id)
+    return send(chatId, `✅ Server: <b>${esc(order.serverName || 'auto')}</b> · Password: ${order.customPassword ? 'your choice' : 'auto-generated'}\n\nChoose payment method:`, kb([
+      [btn('📱 M-Pesa', `pay:${order.id}:mpesa`), btn('💳 PayPal', `pay:${order.id}:paypal`)]
     ]))
   }
   async function choosePayment(chatId, u, orderId, method) {
@@ -419,6 +440,8 @@ function createBot({ tg, db, cfg, panel, music = { getSong }, chatbot = { askCha
         const proof = msg.photo ? `photo:${msg.photo[msg.photo.length - 1].file_id} ${text}` : text
         if (proof) return submitProof(msg, u, proof)
       }
+      if (state.action === 'serverName') return submitServerName(chatId, u, text)
+      if (state.action === 'panelPassword') return submitPanelPassword(chatId, u, text)
       if (state.action === 'mpesaNumber') return submitMpesaNumber(chatId, u, text)
       if (state.action === 'music') { pending.delete(u.id); return handleMusic(chatId, u, text) }
       if (state.action === 'issue' && isAdmin(u.id)) {

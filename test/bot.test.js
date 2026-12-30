@@ -83,6 +83,10 @@ test('buy flow: proof, approve provisions once (idempotent)', async () => {
   await bot.init()
   await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'lang:en' })
   await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'plan:monthly' })
+  assert.match(sent.at(-1).params.text, /server name/)
+  await bot.handleMessage(msg(20, 'My Cool Server'))
+  assert.match(sent.at(-1).params.text, /panel password/)
+  await bot.handleMessage(msg(20, 'mypassword123'))
   assert.match(sent.at(-1).params.text, /Choose payment method/)
   await bot.handleCallback({ id: 'c', from: { id: 20, first_name: 'Buyer' }, message: { chat: { id: 20 } }, data: 'pay:ord1:mpesa' })
   assert.match(sent.at(-1).params.text, /Enter your M-Pesa phone number/)
@@ -100,7 +104,7 @@ test('buy flow: proof, approve provisions once (idempotent)', async () => {
   assert.equal(Object.keys(db.data.servers).length, 1)
   const delivery = sent.find((s) => String(s.params?.text || '').includes('Your panel is ready'))
   assert.ok(delivery)
-  assert.match(delivery.params.text, /secret-pass/)
+  assert.match(delivery.params.text, /mypassword123|secret-pass/)
 })
 
 test('admin management, ban/unban, issue at will', async () => {

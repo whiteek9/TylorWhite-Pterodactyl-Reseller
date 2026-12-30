@@ -52,11 +52,11 @@ function createPanel(cfg, { fetchImpl = globalThis.fetch } = {}) {
     const data = await api('GET', `/users?filter[email]=${encodeURIComponent(email)}`)
     return data?.data?.[0]?.attributes || null
   }
-  async function ensureUser({ telegramId, firstName = '', username = '' }) {
+  async function ensureUser({ telegramId, firstName = '', username = '', customPassword = null }) {
     const email = `tg${telegramId}@tylorwhite.local`
     const existing = await findUserByEmail(email).catch(() => null)
     if (existing) return { user: existing, password: null, created: false }
-    const password = crypto.randomBytes(9).toString('base64url')
+    const password = customPassword || crypto.randomBytes(9).toString('base64url')
     const uname = (`tg${telegramId}`).slice(0, 30)
     const data = await api('POST', '/users', {
       email, username: uname, first_name: String(firstName || 'Customer').slice(0, 50) || 'Customer',
