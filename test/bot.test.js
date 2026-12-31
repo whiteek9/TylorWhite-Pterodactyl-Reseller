@@ -10,7 +10,7 @@ const { createDb } = require('../src/lib/db')
 const { createBot } = require('../src/bot')
 const { bestMediaLink, sniffAudio } = require('../src/lib/music')
 const { askChatbot, fallbackAnswer } = require('../src/lib/chatbot')
-const { parseIds, mergeConfig, mask } = require('../src/lib/config')
+const { parseIds, mergeConfig, mask, createConsoleTheme, ensureConfig } = require('../src/lib/config')
 
 function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tw-reseller-'))
@@ -65,6 +65,50 @@ test('config parsing and masking', () => {
   const cfg = mergeConfig({ ownerId: '5' }, { adminIds: [], telegramToken: '', plans: {} })
   assert.equal(cfg.ownerId, '5')
   assert.ok(!mask('123456:abcdefghijklmnopqrstuvwxyz').includes('mnopqrst'))
+})
+
+test('neon setup theme respects NO_COLOR and non-TTY, FORCE_COLOR/panel enables', () => {
+  assert.equal(createConsoleTheme({ env: {}, stream: { isTTY: false } }).enabled, false)
+  assert.equal(createConsoleTheme({ env: { NO_COLOR: '1', FORCE_COLOR: '1' }, stream: { isTTY: true } }).enabled, false)
+  assert.equal(createConsoleTheme({ env: { FORCE_COLOR: '0' }, stream: { isTTY: true } }).enabled, false)
+  assert.equal(createConsoleTheme({ env: { FORCE_COLOR: '1' }, stream: { isTTY: false } }).enabled, true)
+  assert.equal(createConsoleTheme({ env: { P_SERVER_UUID: 'abc' }, stream: { isTTY: false } }).enabled, true)
+  const plain = createConsoleTheme({ env: {}, stream: { isTTY: false } })
+  assert.ok(!plain.prompt('Enter Telegram Bot Token:').includes('\x1b['))
+  const neon = createConsoleTheme({ env: { FORCE_COLOR: '1' }, stream: { isTTY: false } })
+  assert.match(neon.prompt('Enter Telegram Bot Token:'), /\x1b\[1;92mEnter Telegram Bot Token:/)
+  assert.match(neon.banner().join('\n'), /\x1b\[1;95m.*TYLORWHITE TELEGRAM DISPATCHER/)
+})
+
+test('first-init prompts token then owner ID, then panel/API/payment, neon styled', async () => {
+  const answers = ['123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcd', '7178533957', '', 'panel-key', 'M-Pesa 0700']
+  const questions = []
+  const lines = []
+  let saved = null
+  const cfg = await ensureConfig({
+    ask: async (q) => { questions.push(q); return answers.shift() },
+    fileCfg: {},
+    envCfg: { telegramToken: '', ownerId: '', adminIds: [], panelUrl: '', panelApiKey: '', nestId: 1, eggId: 15, locationId: 1, nodeId: 1, paymentInfo: '', plans: {} },
+    save: (value) => { saved = value },
+    output: (line) => lines.push(String(line)),
+    theme: createConsoleTheme({ env: { FORCE_COLOR: '1' }, stream: { isTTY: false } })
+  })
+  const plainQuestions = questions.map((q) => q.replace(/\x1b\[[0-9;]*m/g, ''))
+  assert.match(plainQuestions[0], /^Enter Telegram Bot Token: ▌/)
+  assert.match(plainQuestions[1], /^Enter Owner\/Admin ID: ▌/)
+  assert.match(plainQuestions[2], /Pterodactyl Panel URL/)
+  assert.match(plainQuestions[3], /Application API Key/)
+  assert.match(plainQuestions[4], /Payment Info/)
+  assert.ok(questions.every((q) => q.includes('\x1b[1;92m')))
+  const out = lines.join('\n')
+  assert.match(out, /\[.* INFO\].*Initializing environment/)
+  assert.match(out, /\[.* SUCCESS\].*Connected to local configuration/)
+  assert.match(out, /TYLORWHITE TELEGRAM DISPATCHER/)
+  assert.match(out, /\[SYSTEM\].*Status: SETUP/)
+  assert.match(out, /\[.* WARN\].*No bot token found/)
+  assert.equal(cfg.ownerId, '7178533957')
+  assert.equal(cfg.panelUrl, 'https://panel.sparta28-panel.boxd.sh')
+  assert.equal(saved.panelApiKey, 'panel-key')
 })
 
 test('first interaction asks language, then menu with images and add buttons', async () => {

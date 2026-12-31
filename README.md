@@ -19,7 +19,7 @@ Telegram bot that sells and automatically provisions Pterodactyl panel servers.
 1. Create the bot with @BotFather and copy the token. Get your Telegram ID from @userinfobot.
 2. In your panel: Admin → Application API → create an API key (read/write users + servers).
 3. Import `egg-tylorwhite-pterodactyl-reseller.json` (Admin → Nests → Import Egg), create a server with that egg (Node.js 20), upload this zip's contents into the server files and unzip.
-4. Start the server. **First run prompts in the console** for: Telegram bot token → owner Telegram ID → panel URL → Application API key → egg/nest/location IDs → payment info. Answers are saved privately in `data/config.json`.
+4. Start the server. **First run prompts in the console** (neon dispatcher style: banner, `[INFO]`/`[SUCCESS]`/`[WARN]` lines, green prompts) for: Telegram bot token → owner/admin ID → panel URL → Application API key → egg/nest/location IDs → payment info. Answers are saved privately in `data/config.json`. Set `FORCE_COLOR=0` or `NO_COLOR=1` for plain prompts; ordinary non-TTY output is plain by default.
    - Alternatively set env vars in the server Startup tab: `TELEGRAM_BOT_TOKEN`, `OWNER_ID`, `PTERODACTYL_URL`, `PTERODACTYL_API_KEY`, `PAYMENT_INFO` (see `.env.example`).
 5. Message your bot `/start`, pick a language, then use 👑 Admin → ⚙️ Setup any time to change panel/payment settings.
 

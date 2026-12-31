@@ -72,6 +72,15 @@
       "rules": "nullable|string|max:500",
       "user_editable": true,
       "user_viewable": true
+    },
+    {
+      "default_value": "1",
+      "description": "1 = neon first-run console prompts in the panel. Set 0 (or NO_COLOR=1) for plain text.",
+      "env_variable": "FORCE_COLOR",
+      "name": "Neon Console Prompts",
+      "rules": "nullable|string|max:10",
+      "user_editable": true,
+      "user_viewable": true
     }
   ]
 }
